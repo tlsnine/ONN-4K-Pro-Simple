@@ -46,6 +46,8 @@ ALLOWED_CMDS = (
     "launcher",
     "launcher-disable-stock",
     "launcher-restore",
+    "ota-disable",
+    "ota-enable",
 )
 VARIANTS = ("31.1", "30.7")
 SERIAL_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
@@ -147,7 +149,8 @@ def get_launcher_info(serial):
         'echo stock_pkg=$(pm list packages 2>/dev/null | grep -m1 -E "^package:com.google.android.(apps.tv.launcherx|tvlauncher)$"); '
         'echo stock_disabled=$(pm list packages -d 2>/dev/null | grep -c -E "^package:com.google.android.(apps.tv.launcherx|tvlauncher)$"); '
         'echo home_holder=$(cmd role get-role-holders android.app.role.HOME --user 0 2>/dev/null | head -1); '
-        'echo home_activity=$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null | tail -1)'
+        'echo home_activity=$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null | tail -1); '
+        'echo ota_setting=$(settings get global ota_disable_automatic_update 2>/dev/null | tr -d "\\r")'
     )
     _, out = run_cmd([ADB, "-s", serial, "shell", script], timeout=6)
     vals = {}
@@ -175,6 +178,7 @@ def get_launcher_info(serial):
         "home_holder": home_holder,
         "home_activity": home_activity,
         "sva_is_home": ("com.sva.launcher" in home_holder) or ("com.sva.launcher/" in home_activity),
+        "ota_setting": vals.get("ota_setting", "").strip(),
     }
     with _DETAIL_LOCK:
         _LAUNCHER_CACHE[serial] = (time.time(), dict(info))
@@ -751,6 +755,19 @@ pre#log { margin: 0; padding: 12px 14px; min-height: 140px; max-height: 320px; o
     </div>
   </section>
 
+  <section class="card" id="card-ota">
+    <h2>Optional · OTA updates <span class="tag" id="ota-tag">optional</span></h2>
+    <p>Controls Android's automatic system-update scheduling via
+      <code>settings put global ota_disable_automatic_update</code>. Manual system
+      updates remain available and app updates are a separate setting. Reversible
+      — useful to keep the tested build from being patched/overwritten by an OTA.</p>
+    <p class="note" id="ota-status">Checking OTA setting…</p>
+    <div class="row">
+      <button id="btn-toggle-ota" type="button">Disable automatic OTA updates</button>
+      <span id="ota-note" class="device-meta"></span>
+    </div>
+  </section>
+
   <section class="logwrap">
     <header>
       <span>Activity log</span>
@@ -799,7 +816,8 @@ pre#log { margin: 0; padding: 12px 14px; min-height: 140px; max-height: 320px; o
   const CMD_LABEL = {
     status: "status check", unlock: "unlock", root: "Magisk root", auto: "unlock + root",
     "launcher": "Sva Launcher install", "launcher-disable-stock": "disable stock launcher",
-    "launcher-restore": "restore stock launcher"
+    "launcher-restore": "restore stock launcher", "ota-disable": "disable OTA updates",
+    "ota-enable": "enable OTA updates"
   };
 
   let state = null;
@@ -1076,6 +1094,36 @@ pre#log { margin: 0; padding: 12px 14px; min-height: 140px; max-height: 320px; o
       else launcherNote.textContent = running ? "Wait for the current task to finish." : "Sva Launcher is Home; disabling stock is reversible.";
     }
 
+    // optional OTA updates card
+    const otaStatus = $("ota-status");
+    const btnToggleOta = $("btn-toggle-ota");
+    const otaNote = $("ota-note");
+    const otaTag = $("ota-tag");
+    const otaVal = (dev && dev.ota_setting !== undefined && dev.ota_setting !== null) ? String(dev.ota_setting).trim() : "";
+    const otaDisabled = otaVal === "1";
+    const canOta = online && supported && tools.adb && !running;
+    $("card-ota").className = "card" + (canOta ? "" : " dim");
+    otaTag.textContent = otaDisabled ? "disabled" : (otaVal === "0" ? "enabled" : "default");
+    if (!online) {
+      otaStatus.className = "note";
+      otaStatus.textContent = "Connect a device to read or change the automatic OTA setting.";
+    } else if (otaVal === "1") {
+      otaStatus.className = "note warn";
+      otaStatus.textContent = "Automatic system updates: DISABLED (ota_disable_automatic_update=1). Manual system updates still work; app updates are separate.";
+    } else if (otaVal === "0") {
+      otaStatus.className = "note ok";
+      otaStatus.textContent = "Automatic system updates: enabled (ota_disable_automatic_update=0).";
+    } else if (otaVal === "" || otaVal === "null") {
+      otaStatus.className = "note";
+      otaStatus.textContent = "Automatic system updates: " + (otaVal || "unknown") + " (Android default — automatic scheduling enabled).";
+    } else {
+      otaStatus.className = "note warn";
+      otaStatus.textContent = "Automatic system updates: unexpected setting value '" + otaVal + "'.";
+    }
+    btnToggleOta.textContent = otaDisabled ? "Enable automatic OTA updates" : "Disable automatic OTA updates";
+    btnToggleOta.disabled = !canOta || (otaVal !== "" && otaVal !== "null" && otaVal !== "0" && otaVal !== "1");
+    otaNote.textContent = running ? "Wait for the current task to finish." : "Sets ota_disable_automatic_update (reversible; root may be required).";
+
     // job bar
     renderJob(job);
 
@@ -1275,6 +1323,18 @@ pre#log { margin: 0; padding: 12px 14px; min-height: 140px; max-height: 320px; o
   function btnToggleStockLabel() {
     return (state && state.device && state.device.stock_disabled) ? "enable" : "disable";
   }
+
+  $("btn-toggle-ota").addEventListener("click", async () => {
+    const cur = state && state.device ? String(state.device.ota_setting || "").trim() : "";
+    const disabling = cur !== "1";
+    const ok = await showModal(
+      disabling ? "Disable automatic OTA updates?" : "Re-enable automatic OTA updates?",
+      disabling
+        ? "Sets Android's global ota_disable_automatic_update=1. Automatic system-update scheduling stops, which helps keep this tested build from being patched or having root overwritten. Manual system updates remain available; app updates are separate. Reversible here."
+        : "Sets ota_disable_automatic_update=0, re-enabling automatic system updates. A future OTA may patch this exploit and/or replace the patched init_boot (root).",
+      disabling ? "Disable OTA updates" : "Enable OTA updates", disabling ? "danger" : "success");
+    if (ok) runJob(disabling ? "ota-disable" : "ota-enable");
+  });
 
   $("btn-continue").addEventListener("click", async () => {
     busySending = true;
