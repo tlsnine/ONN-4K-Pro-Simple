@@ -22,6 +22,10 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 DIST="$PWD/dist"
+# Use a local minimal platform-tools/ folder (see packaging/fetch-platform-tools.sh)
+# when present; explicit ADB/FASTBOOT env vars always win.
+if [ -z "${ADB:-}" ] && [ -x "$PWD/platform-tools/adb" ]; then ADB="$PWD/platform-tools/adb"; fi
+if [ -z "${FASTBOOT:-}" ] && [ -x "$PWD/platform-tools/fastboot" ]; then FASTBOOT="$PWD/platform-tools/fastboot"; fi
 ADB="${ADB:-adb}"
 FASTBOOT="${FASTBOOT:-fastboot}"
 VARIANT="31.1"
@@ -208,11 +212,19 @@ wait_logcat() {  # pattern, timeout
   return 1
 }
 
+is_unlocked() {
+  local locked vb vbmeta
+  locked="$(prop ro.boot.flash.locked)"
+  vb="$(prop ro.boot.verifiedbootstate)"
+  vbmeta="$(prop ro.boot.vbmeta.device_state)"
+  [ "$locked" = "0" ] || [ "$vb" = "orange" ] || [ "$vbmeta" = "unlocked" ]
+}
+
 unlock_cmd() {
   check_build
   local locked; locked="$(prop ro.boot.flash.locked)"
-  if [ "$locked" = "0" ]; then
-    say "Already unlocked (ro.boot.flash.locked=0) — skipping unlock."
+  if is_unlocked; then
+    say "Already unlocked (ro.boot.flash.locked=${locked:-?}, verifiedbootstate=$(prop ro.boot.verifiedbootstate)) — skipping unlock."
     return 0
   fi
   [ "$locked" = "1" ] || die "unexpected ro.boot.flash.locked=$locked"
@@ -262,7 +274,7 @@ unlock_cmd() {
 
 root_cmd() {
   check_build
-  [ "$(prop ro.boot.flash.locked)" = "0" ] || die "device is not unlocked yet — run the unlock step first"
+  is_unlocked || die "device is not unlocked yet — run the unlock step first"
   if adb_ shell 'su -c id 2>/dev/null || /debug_ramdisk/su -c id 2>/dev/null' 2>/dev/null | grep -q 'uid=0'; then
     say "Root already present — skipping root."
     return 0
@@ -485,7 +497,7 @@ case "$CMD" in
   root)   root_cmd ;;
   auto)
     status_cmd >/dev/null 2>&1 || true
-    if [ "$(prop ro.boot.flash.locked)" = "1" ]; then unlock_cmd; fi
+    if ! is_unlocked; then unlock_cmd; fi
     root_cmd
     ;;
   launcher) launcher_cmd "$DISABLE_STOCK_LAUNCHER" ;;
