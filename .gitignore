@@ -1,0 +1,8 @@
+# build output
+poc/build/
+poc/toolchain/
+poc/libs/
+
+# misc
+__pycache__/
+.DS_Store
