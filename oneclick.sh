@@ -22,7 +22,7 @@ SERIAL="${ANDROID_SERIAL:-}"
 NET=""
 CMD="auto"
 
-usage() { sed -n '2,14p' "$0"; exit 1; }
+usage() { sed -n '2,13p' "$0"; exit 1; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -38,22 +38,39 @@ done
 say() { printf '%s\n' "$*"; }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 ask() { printf '%s' "$1"; read -r _ || true; }
+with_timeout() {  # seconds command...
+  local secs="$1"; shift
+  "$@" &
+  local pid=$!
+  ( sleep "$secs"; kill -TERM "$pid" 2>/dev/null ) &
+  local watcher=$!
+  local rc=0
+  wait "$pid" || rc=$?
+  kill "$watcher" 2>/dev/null || true
+  wait "$watcher" 2>/dev/null || true
+  return "$rc"
+}
 
 command -v "$ADB" >/dev/null 2>&1 || die "adb not found — install Android platform-tools"
 [ -d "$DIST" ] || die "dist/ not found next to $0"
 
-if [ -n "$NET" ]; then
-  "$ADB" connect "$NET" >/dev/null 2>&1 || true
-  SERIAL="${SERIAL:-$NET}"
-fi
-if [ -z "$SERIAL" ]; then
-  SERIAL=$("$ADB" devices | awk 'NR>1 && $2=="device" {print $1; exit}')
-fi
-[ -n "$SERIAL" ] || die "no adb device found — connect USB, or use --net IP:5555 (phone debugging)"
-
 adb_()  { "$ADB" -s "$SERIAL" "$@"; }
 prop()  { adb_ shell getprop "$1" 2>/dev/null | tr -d '\r' || true; }
 dev_state() { "$ADB" devices 2>/dev/null | awk -v s="$SERIAL" '$1==s {print $2; exit}' || true; }
+pick_device() { "$ADB" devices 2>/dev/null | awk 'NR>1 && $2=="device" {print $1; exit}' || true; }
+
+if [ -n "$NET" ]; then
+  conn_out=$(with_timeout 15 "$ADB" connect "$NET" 2>&1) || true
+  case "$conn_out" in
+    *"connected to"*) say "adb: $conn_out" ;;
+    *) die "could not connect to $NET: ${conn_out:-timeout}" ;;
+  esac
+  SERIAL="${SERIAL:-$NET}"
+fi
+if [ -z "$SERIAL" ]; then
+  SERIAL=$(pick_device)
+fi
+[ -n "$SERIAL" ] || die "no adb device found — connect USB, or use --net IP:5555 (network debugging)"
 
 say "target: $SERIAL"
 
@@ -79,12 +96,33 @@ check_build() {
   esac
 }
 
+# If connected over --net and that transport is gone (e.g. factory reset
+# cleared network debugging), retry it, then switch to a USB adb device.
+refresh_serial() {
+  [ -n "$NET" ] || return 0
+  local st; st="$(dev_state)"
+  case "$st" in
+    ""|offline)
+      with_timeout 10 "$ADB" connect "$NET" >/dev/null 2>&1 || true
+      st="$(dev_state)" ;;
+  esac
+  case "$st" in
+    ""|offline)
+      local alt; alt="$(pick_device)"
+      if [ -n "$alt" ] && [ "$alt" != "$NET" ] && [ "$alt" != "$SERIAL" ]; then
+        say "network adb $NET is unavailable — using USB device $alt"
+        SERIAL="$alt"
+      fi ;;
+  esac
+}
+
 # Wait until adb reports 'device' and boot_completed=1 (or timeout).
 # Handles the post-reset 'unauthorized' state by prompting for the RSA dialog.
 wait_boot() {
   local timeout="${1:-600}" start; start=$(date +%s)
   local warned=0
   while [ $(( $(date +%s) - start )) -lt "$timeout" ]; do
+    refresh_serial
     case "$(dev_state)" in
       device)
         if [ "$(prop sys.boot_completed)" = "1" ]; then return 0; fi ;;
@@ -165,6 +203,8 @@ root_cmd() {
   fi
   local img="$DIST/new-boot-$VARIANT.img"
   [ -f "$img" ] || die "image not found: $img (try --variant 31.1 or 30.7)"
+  local magisk_apk="${MAGISK_APK:-$DIST/Magisk-v$VARIANT.apk}"
+  [ -f "$magisk_apk" ] || die "Magisk $VARIANT app not found: $magisk_apk — only Magisk-v31.1.apk is bundled; put Magisk-v$VARIANT.apk in dist/ or set MAGISK_APK=path (or use --variant 31.1)"
   command -v "$FASTBOOT" >/dev/null 2>&1 || die "fastboot not found — install Android platform-tools"
 
   say "1/3  Rebooting to fastboot (USB cable required)…"
@@ -188,8 +228,8 @@ root_cmd() {
   say "Waiting for Android to boot…"
   wait_boot 300 || die "device did not boot after flash"
 
-  say "3/3  Installing the Magisk app…"
-  "$ADB" -s "$SERIAL" install -r "$DIST/Magisk-v31.1.apk" >/dev/null || true
+  say "3/3  Installing the Magisk app ($(basename "$magisk_apk"))…"
+  adb_ install -r "$magisk_apk" >/dev/null || say "WARNING: Magisk app install failed — install it manually on the TV"
   say ""
   say "On the TV: open the Magisk app, accept the superuser prompt for Shell,"
   say "and finish its 'additional setup' (it may ask for a reboot)."
