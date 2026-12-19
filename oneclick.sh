@@ -37,7 +37,32 @@ done
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
-ask() { printf '%s' "$1"; read -r _ || true; }
+# Cooperative cancellation, opt-in via ONECLICK_CANCEL_FILE (used by ui.py).
+# The file is only checked between steps and inside wait loops; it never
+# interrupts an in-flight adb/fastboot command or the fastboot flash section.
+CANCEL_FILE="${ONECLICK_CANCEL_FILE:-}"
+UI_MODE="${ONECLICK_UI:-0}"
+ui_marker() { [ "$UI_MODE" = "1" ] && say "$@" || true; }
+cancel_requested() { [ -n "$CANCEL_FILE" ] && [ -e "$CANCEL_FILE" ]; }
+cancel_die() { say "CANCELLED: ${1:-requested}"; exit 130; }
+check_cancel() { if cancel_requested; then cancel_die "${1:-cancelled}"; fi; }
+critical_begin() { ui_marker "@@ONECLICK:critical=begin"; }
+critical_end() { ui_marker "@@ONECLICK:critical=end"; }
+ask() {
+  printf '%s' "$1"
+  if [ -n "$CANCEL_FILE" ]; then
+    local rc
+    while true; do
+      check_cancel "cancelled at interactive prompt"
+      rc=0
+      IFS= read -r -t 1 _ || rc=$?
+      if [ "$rc" -eq 0 ]; then return 0; fi
+      # rc > 128 is a read timeout; 1 means EOF (treat as Enter)
+      [ "$rc" -le 128 ] && return 0
+    done
+  fi
+  read -r _ || true
+}
 with_timeout() {  # seconds command...
   local secs="$1"; shift
   "$@" &
@@ -122,6 +147,7 @@ wait_boot() {
   local timeout="${1:-600}" start; start=$(date +%s)
   local warned=0
   while [ $(( $(date +%s) - start )) -lt "$timeout" ]; do
+    check_cancel "cancelled while waiting for the device to boot"
     refresh_serial
     case "$(dev_state)" in
       device)
@@ -140,6 +166,7 @@ wait_boot() {
 wait_logcat() {  # pattern, timeout
   local pattern="$1" timeout="${2:-60}" start; start=$(date +%s)
   while [ $(( $(date +%s) - start )) -lt "$timeout" ]; do
+    check_cancel "cancelled while waiting for $pattern"
     if adb_ logcat -d -s SSMPOC:I 2>/dev/null | grep -qE "$pattern"; then return 0; fi
     sleep 1
   done
@@ -154,6 +181,7 @@ unlock_cmd() {
     return 0
   fi
   [ "$locked" = "1" ] || die "unexpected ro.boot.flash.locked=$locked"
+  check_cancel "before unlock"
 
   say "1/3  Installing stage-6 WRITE_LOCK_STATE payload…"
   "$ADB" -s "$SERIAL" install -r "$DIST/ssmpoc-teewrite-sdk34.apk" >/dev/null
@@ -162,6 +190,7 @@ unlock_cmd() {
   adb_ shell am start -n com.ssmpoc.teewrite/com.f01.poc.MainActivity >/dev/null
   wait_logcat 'SSM_RESULT stage=6' 90 || die "stage-6 run did not report (check: adb logcat -s SSMPOC:I)"
   adb_ logcat -d -s SSMPOC:I | grep 'SSM_RESULT stage=6' | tail -1
+  check_cancel "after stage-6; run unlock again to verify/continue"
 
   say "2/3  Verifying lock state with stage-5 READ_LOCK_STATE…"
   "$ADB" -s "$SERIAL" install -r "$DIST/ssmpoc-tee-sdk34.apk" >/dev/null
@@ -181,7 +210,9 @@ unlock_cmd() {
   say "3/3  Unlock written (lock state 1 -> 0). Reboot now."
   say "     On next boot Android shows: \"Can't load Android system — factory data reset\"."
   say "     Choose FACTORY DATA RESET on the TV, wait for the wipe, then finish setup."
+  check_cancel "before unlock reboot"
   ask "Press Enter to reboot the device… "
+  check_cancel "before unlock reboot"
   adb_ reboot
   say "Waiting for the device to return (accept the ADB prompt again if asked)…"
   wait_boot 900 || die "device did not come back to Android in time"
@@ -206,7 +237,11 @@ root_cmd() {
   local magisk_apk="${MAGISK_APK:-$DIST/Magisk-v$VARIANT.apk}"
   [ -f "$magisk_apk" ] || die "Magisk $VARIANT app not found: $magisk_apk — only Magisk-v31.1.apk is bundled; put Magisk-v$VARIANT.apk in dist/ or set MAGISK_APK=path (or use --variant 31.1)"
   command -v "$FASTBOOT" >/dev/null 2>&1 || die "fastboot not found — install Android platform-tools"
+  check_cancel "before root"
 
+  # Critical section: from the reboot into fastboot through fastboot reboot.
+  # Cancel is ignored here so a flash can never be interrupted midway.
+  critical_begin
   say "1/3  Rebooting to fastboot (USB cable required)…"
   adb_ reboot fastboot
   local out="" i
@@ -225,15 +260,20 @@ root_cmd() {
   say "2/3  Flashing $img to init_boot_$slot…"
   "$FASTBOOT" -s "$fserial" flash "init_boot_$slot" "$img"
   "$FASTBOOT" -s "$fserial" reboot
+  critical_end
+  check_cancel "cancelled after flash; device is rebooting — run root again later"
   say "Waiting for Android to boot…"
   wait_boot 300 || die "device did not boot after flash"
+  check_cancel "before Magisk app install"
 
   say "3/3  Installing the Magisk app ($(basename "$magisk_apk"))…"
   adb_ install -r "$magisk_apk" >/dev/null || say "WARNING: Magisk app install failed — install it manually on the TV"
   say ""
   say "On the TV: open the Magisk app, accept the superuser prompt for Shell,"
   say "and finish its 'additional setup' (it may ask for a reboot)."
+  check_cancel "before Magisk setup confirmation"
   ask "Press Enter after Magisk setup is complete… "
+  check_cancel "before Magisk reboot"
   adb_ reboot >/dev/null 2>&1 || true
   wait_boot 300 || die "device did not come back after Magisk reboot"
   local id
