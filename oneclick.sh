@@ -4,12 +4,19 @@
 # Uses the prebuilt bundle in ./dist — nothing to build.
 #
 # Usage:
-#   ./oneclick.sh [--net IP:PORT] [--serial SERIAL] [--variant 31.1|30.7] [auto|status|unlock|root]
+#   ./oneclick.sh [--net IP:PORT] [--serial SERIAL] [--variant 31.1|30.7]
+#                 [--disable-stock-launcher]
+#                 [auto|status|unlock|root|launcher|launcher-disable-stock|launcher-restore]
 #
-#   auto    default — unlock if still locked, then root if not rooted yet
-#   status  read-only: print device state
-#   unlock  stage-6 AVB lock write + reboot/factory-reset + verify
-#   root    fastboot flash Magisk-patched init_boot + Magisk setup + verify
+#   auto                 default — unlock if still locked, then root if not rooted yet
+#   status               read-only: print device state
+#   unlock               stage-6 AVB lock write + reboot/factory-reset + verify
+#   root                 fastboot flash Magisk-patched init_boot + Magisk setup + verify
+#   launcher             download + install the latest Sva Launcher release, set as Home
+#   launcher-disable-stock  disable the stock Google launcher (Sva must be Home)
+#   launcher-restore     re-enable the stock Google launcher and make it Home again
+#
+#   --disable-stock-launcher  with 'launcher': also disable the stock Google launcher
 #
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -21,15 +28,42 @@ VARIANT="31.1"
 SERIAL="${ANDROID_SERIAL:-}"
 NET=""
 CMD="auto"
+DISABLE_STOCK_LAUNCHER=0
+SVA_PKG="com.sva.launcher"
+SVA_REPO="${SVA_LAUNCHER_REPO:-clay-36/Sva-launcher}"
+SVA_APK=""
+SVA_TAG=""
+CL_TMP=""
+cleanup_tmp() { [ -n "$CL_TMP" ] && rm -rf "$CL_TMP" || true; }
+trap cleanup_tmp EXIT
 
-usage() { sed -n '2,13p' "$0"; exit 1; }
+usage() {
+  cat <<'EOF'
+Usage:
+  ./oneclick.sh [--net IP:PORT] [--serial SERIAL] [--variant 31.1|30.7]
+                [--disable-stock-launcher]
+                [auto|status|unlock|root|launcher|launcher-disable-stock|launcher-restore]
+
+  auto                    default — unlock if still locked, then root if not rooted yet
+  status                  read-only: print device state
+  unlock                  stage-6 AVB lock write + reboot/factory-reset + verify
+  root                    fastboot flash Magisk-patched init_boot + Magisk setup + verify
+  launcher                download + install the latest Sva Launcher release, set as Home
+  launcher-disable-stock  disable the stock Google launcher (Sva must be Home)
+  launcher-restore        re-enable the stock Google launcher and make it Home again
+
+  --disable-stock-launcher  with 'launcher': also disable the stock Google launcher
+EOF
+  exit 1
+}
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --net) NET="${2:?}"; shift 2 ;;
     --serial|-s) SERIAL="${2:?}"; shift 2 ;;
     --variant) VARIANT="${2:?}"; shift 2 ;;
-    status|unlock|root|auto) CMD="$1"; shift ;;
+    --disable-stock-launcher) DISABLE_STOCK_LAUNCHER=1; shift ;;
+    status|unlock|root|auto|launcher|launcher-disable-stock|launcher-restore) CMD="$1"; shift ;;
     -h|--help) usage ;;
     *) echo "unknown argument: $1" >&2; usage ;;
   esac
@@ -57,8 +91,9 @@ ask() {
       rc=0
       IFS= read -r -t 1 _ || rc=$?
       if [ "$rc" -eq 0 ]; then return 0; fi
-      # rc > 128 is a read timeout; 1 means EOF (treat as Enter)
-      [ "$rc" -le 128 ] && return 0
+      # Timeout (bash 5: >128) or EOF (bash 3.2: 1) — keep waiting; only
+      # actual input (rc 0) or the cancel file ends the wait.
+      sleep 0.2
     done
   fi
   read -r _ || true
@@ -285,6 +320,165 @@ root_cmd() {
   fi
 }
 
+# ---- Optional: Sva Launcher (latest GitHub release) + stock launcher toggle ----
+
+file_sha256() {  # path -> hex sha256 (empty if no tool)
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  elif command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  fi
+}
+
+stock_launcher_pkg() {  # prints installed stock Google launcher package (if any)
+  local pkgs p
+  pkgs=$(adb_ shell pm list packages 2>/dev/null | tr -d '\r' || true)
+  for p in com.google.android.apps.tv.launcherx com.google.android.tvlauncher; do
+    if printf '%s\n' "$pkgs" | grep -qx "package:$p"; then
+      printf '%s\n' "$p"
+      return 0
+    fi
+  done
+  return 0
+}
+
+stock_launcher_disabled() {  # package -> 0 if disabled for user 0
+  adb_ shell pm list packages -d 2>/dev/null | tr -d '\r' | grep -qx "package:$1"
+}
+
+sva_installed() {
+  adb_ shell pm list packages 2>/dev/null | tr -d '\r' | grep -qx "package:$SVA_PKG"
+}
+
+verify_sva_home() {
+  local holders activity
+  holders=$(adb_ shell cmd role get-role-holders android.app.role.HOME --user 0 2>/dev/null | tr -d '\r' || true)
+  case "$holders" in *"$SVA_PKG"*) return 0 ;; esac
+  activity=$(adb_ shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null | tr -d '\r' | tail -1 || true)
+  case "$activity" in *"$SVA_PKG"*) return 0 ;; esac
+  return 1
+}
+
+set_sva_home() {
+  say "Setting Sva Launcher as the Home app…"
+  adb_ shell cmd role add-role-holder --user 0 android.app.role.HOME "$SVA_PKG" >/dev/null 2>&1 || true
+  if ! verify_sva_home; then
+    adb_ shell cmd package set-home-activity --user 0 "$SVA_PKG/.MainActivity" >/dev/null 2>&1 || true
+  fi
+  if ! verify_sva_home && adb_ shell 'su -c id' 2>/dev/null | grep -q 'uid=0'; then
+    adb_ shell "su -c 'cmd role add-role-holder --user 0 android.app.role.HOME $SVA_PKG'" >/dev/null 2>&1 || true
+    adb_ shell "su -c 'cmd package set-home-activity --user 0 $SVA_PKG/.MainActivity'" >/dev/null 2>&1 || true
+  fi
+  verify_sva_home || die "could not set Sva Launcher as the Home app — open Sva on the TV and pick it as Home, then retry"
+  say "   Home app: $SVA_PKG"
+}
+
+resolve_sva_apk() {
+  if [ -n "${SVA_LAUNCHER_APK:-}" ]; then
+    [ -f "$SVA_LAUNCHER_APK" ] || die "SVA_LAUNCHER_APK not found: $SVA_LAUNCHER_APK"
+    SVA_APK="$SVA_LAUNCHER_APK"
+    SVA_TAG="local"
+    say "Using local Sva Launcher APK: $SVA_APK"
+    return 0
+  fi
+  command -v curl >/dev/null 2>&1 || die "curl is required to download Sva Launcher"
+  [ -z "$CL_TMP" ] && CL_TMP="$(mktemp -d)"
+  local json url tag digest got
+  say "Fetching latest Sva Launcher release from GitHub ($SVA_REPO)…"
+  json=$(curl -fsSL --retry 3 --connect-timeout 20 -H "Accept: application/vnd.github+json" \
+    "https://api.github.com/repos/$SVA_REPO/releases/latest") || die "could not fetch Sva Launcher release info from GitHub"
+  tag=$(printf '%s' "$json" | grep -o '"tag_name"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed 's/.*"\([^"]*\)"$/\1/' || true)
+  url=$(printf '%s' "$json" | grep -o '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]*\.apk"' | head -1 | sed 's/.*"\(https[^"]*\)"$/\1/' || true)
+  digest=$(printf '%s' "$json" | grep -o '"digest"[[:space:]]*:[[:space:]]*"sha256:[0-9a-f]\{64\}"' | head -1 | sed 's/.*"sha256:\([0-9a-f]*\)".*/\1/' || true)
+  [ -n "$tag" ] || die "could not determine the latest Sva Launcher release tag"
+  [ -n "$url" ] || die "no APK asset found in Sva Launcher release $tag"
+  say "   latest release: $tag"
+  check_cancel "before Sva Launcher download"
+  SVA_APK="$CL_TMP/SvaLauncher-$tag.apk"
+  say "   downloading $url"
+  curl -fsSL --retry 3 --connect-timeout 20 -o "$SVA_APK" "$url" || die "Sva Launcher APK download failed"
+  if [ -n "$digest" ]; then
+    got=$(file_sha256 "$SVA_APK")
+    [ -n "$got" ] || die "no sha256 tool (shasum/sha256sum) available to verify the APK"
+    [ "$got" = "$digest" ] || die "Sva Launcher APK checksum mismatch (got $got, expected $digest)"
+    say "   sha256 verified"
+  else
+    say "WARNING: release asset has no sha256 digest; skipping checksum verification"
+  fi
+  SVA_TAG="$tag"
+}
+
+disable_stock_launcher() {
+  sva_installed || die "Sva Launcher is not installed — run: $0 launcher"
+  verify_sva_home || die "Sva Launcher is not the current Home app — run: $0 launcher first"
+  local pkg out
+  pkg=$(stock_launcher_pkg)
+  [ -n "$pkg" ] || die "stock Google launcher package not found on this device"
+  if stock_launcher_disabled "$pkg"; then
+    say "Stock Google launcher ($pkg) is already disabled."
+    return 0
+  fi
+  say "Disabling stock Google launcher ($pkg)…"
+  out=$(adb_ shell pm disable-user --user 0 "$pkg" 2>&1) || true
+  [ -n "$out" ] && say "   $out"
+  if ! stock_launcher_disabled "$pkg" && adb_ shell 'su -c id' 2>/dev/null | grep -q 'uid=0'; then
+    out=$(adb_ shell "su -c 'pm disable-user --user 0 $pkg'" 2>&1) || true
+    [ -n "$out" ] && say "   $out"
+  fi
+  stock_launcher_disabled "$pkg" || die "could not disable $pkg — check Magisk root or Settings → Apps"
+  say "Stock Google launcher disabled. Re-enable it anytime with: $0 launcher-restore"
+}
+
+launcher_cmd() {  # want_disable_stock (0|1)
+  check_build
+  check_cancel "before Sva Launcher install"
+  resolve_sva_apk
+  say "Installing Sva Launcher $SVA_TAG…"
+  local out
+  if ! out=$("$ADB" -s "$SERIAL" install -r "$SVA_APK" 2>&1); then
+    printf '%s\n' "$out"
+    die "Sva Launcher install failed — if it mentions UPDATE_INCOMPATIBLE, an existing com.sva.launcher with a different signature is installed; uninstall it first (this clears its settings)"
+  fi
+  printf '%s\n' "$out" | tail -2
+  printf '%s\n' "$out" | grep -q 'Success' || die "Sva Launcher install did not report Success"
+  sva_installed || die "Sva Launcher package not present after install"
+  check_cancel "before setting Sva as Home"
+  set_sva_home
+  if [ "${1:-0}" = "1" ]; then
+    check_cancel "before disabling stock launcher"
+    disable_stock_launcher
+  fi
+  say "Sva Launcher $SVA_TAG installed and set as Home."
+}
+
+launcher_restore_cmd() {
+  local pkg out
+  pkg=$(stock_launcher_pkg)
+  [ -n "$pkg" ] || pkg="com.google.android.apps.tv.launcherx"
+  say "Re-enabling stock Google launcher ($pkg)…"
+  if stock_launcher_disabled "$pkg"; then
+    out=$(adb_ shell pm enable --user 0 "$pkg" 2>&1) || true
+    [ -n "$out" ] && say "   $out"
+    if stock_launcher_disabled "$pkg"; then
+      out=$(adb_ shell pm enable-user --user 0 "$pkg" 2>&1) || true
+      [ -n "$out" ] && say "   $out"
+    fi
+    if stock_launcher_disabled "$pkg" && adb_ shell 'su -c id' 2>/dev/null | grep -q 'uid=0'; then
+      out=$(adb_ shell "su -c 'pm enable --user 0 $pkg'" 2>&1) || true
+      [ -n "$out" ] && say "   $out"
+    fi
+    stock_launcher_disabled "$pkg" && die "could not re-enable $pkg"
+  else
+    say "Stock Google launcher is already enabled."
+  fi
+  adb_ shell cmd role add-role-holder --user 0 android.app.role.HOME "$pkg" >/dev/null 2>&1 || true
+  if adb_ shell cmd role get-role-holders android.app.role.HOME --user 0 2>/dev/null | tr -d '\r' | grep -q "$pkg"; then
+    say "Stock Google launcher enabled and set as Home."
+  else
+    say "Stock Google launcher enabled (switch back on the TV if it is not Home yet)."
+  fi
+}
+
 case "$CMD" in
   status) status_cmd ;;
   unlock) unlock_cmd ;;
@@ -293,5 +487,16 @@ case "$CMD" in
     status_cmd >/dev/null 2>&1 || true
     if [ "$(prop ro.boot.flash.locked)" = "1" ]; then unlock_cmd; fi
     root_cmd
+    ;;
+  launcher) launcher_cmd "$DISABLE_STOCK_LAUNCHER" ;;
+  launcher-disable-stock)
+    check_build
+    check_cancel "before disabling stock launcher"
+    disable_stock_launcher
+    ;;
+  launcher-restore)
+    check_build
+    check_cancel "before restoring stock launcher"
+    launcher_restore_cmd
     ;;
 esac
