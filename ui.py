@@ -334,7 +334,12 @@ def compute_state(serial_filter=None):
     det["state"] = "device"
     det["model"] = selected.get("model", det.get("model", ""))
     state["device"] = det
-    if det["locked"] == "0":
+    unlocked = (
+        det["locked"] == "0"
+        or det.get("verifiedbootstate") == "orange"
+        or det.get("vbmeta_state") == "unlocked"
+    )
+    if unlocked:
         state["phase"] = "rooted" if det["rooted"] else "unlocked"
     elif det["locked"] == "1":
         state["phase"] = "locked"
@@ -857,10 +862,10 @@ pre#log { margin: 0; padding: 12px 14px; min-height: 140px; max-height: 320px; o
 
     if (!tools.adb) {
       $("tool-banner").classList.remove("hidden");
-      $("tool-banner").innerHTML = "<strong>Android platform-tools not found.</strong> Install adb &amp; fastboot first — macOS: <code>brew install --cask android-platform-tools</code> · Linux: download platform-tools from developer.android.com/tools/releases/platform-tools. Then restart <code>python3 ui.py</code>.";
+      $("tool-banner").innerHTML = "<strong>adb / fastboot not found.</strong> Grab the minimal official binaries (pinned platform-tools, SHA-256 verified) — from the repo folder run: <code>curl -fsSL https://raw.githubusercontent.com/tlsnine/ONN-4K-Pro-Simple/main/packaging/fetch-platform-tools.sh | bash</code> (extracts only adb, fastboot + runtime libs into <code>./platform-tools</code>; macOS download ~17 MB, Linux ~10 MB), or macOS: <code>brew install --cask android-platform-tools</code>. Then restart <code>python3 ui.py</code>.";
     } else if (!tools.fastboot) {
       $("tool-banner").classList.remove("hidden");
-      $("tool-banner").textContent = "adb found, but fastboot is missing — needed for the Magisk root flash. Install Android platform-tools.";
+      $("tool-banner").textContent = "adb found, but fastboot is missing — needed for the Magisk root flash. Run the minimal download: curl -fsSL https://raw.githubusercontent.com/tlsnine/ONN-4K-Pro-Simple/main/packaging/fetch-platform-tools.sh | bash (from the repo folder), or install Android platform-tools.";
     } else {
       $("tool-banner").classList.add("hidden");
     }
