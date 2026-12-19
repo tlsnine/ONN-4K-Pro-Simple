@@ -135,6 +135,19 @@ pauses for the two manual steps that cannot be scripted: choosing **factory
 data reset** in recovery after the unlock reboot, and accepting the Magisk
 superuser prompt / additional setup on the TV.
 
+Don't have `adb`/`fastboot` installed? Fetch just the minimal official binaries
+(pinned platform-tools 37.0.3, SHA-256 checked, ~17 MB macOS / ~10 MB Linux
+download) into `./platform-tools`; `oneclick.sh` and `ui.py` pick them up
+automatically:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/tlsnine/ONN-4K-Pro-Simple/main/packaging/fetch-platform-tools.sh | bash
+```
+
+Direct official archives: [macOS](https://dl.google.com/android/repository/platform-tools_r37.0.3-darwin.zip) ·
+[Linux](https://dl.google.com/android/repository/platform-tools_r37.0.3-linux.zip).
+See [`packaging/README.md`](packaging/README.md#minimal-adbfastboot-no-platform-tools-install-no-python-bundle).
+
 ## Repository layout
 
 ```

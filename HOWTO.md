@@ -17,7 +17,11 @@ not supported.
 
 - the 2026 onn 4K Pro box, on build `15016191`, active slot `_a`
 - a computer (macOS or Linux) with **Android platform-tools** (`adb`, `fastboot`)
-  - macOS: `brew install --cask android-platform-tools`
+  - no install needed: from the repo folder run
+    `curl -fsSL https://raw.githubusercontent.com/tlsnine/ONN-4K-Pro-Simple/main/packaging/fetch-platform-tools.sh | bash`
+    — it downloads the minimal pinned binaries (~17 MB macOS / ~10 MB Linux)
+    into `./platform-tools`, which `oneclick.sh` and `ui.py` detect automatically
+  - or macOS: `brew install --cask android-platform-tools`
   - or download: <https://developer.android.com/tools/releases/platform-tools>
 - a **USB data cable** (A-to-A or as appropriate for the onn's data USB port) —
   the root step needs `fastboot` over USB
