@@ -141,6 +141,9 @@ fi
 [ -n "$SERIAL" ] || die "no adb device found — connect USB, or use --net IP:5555 (network debugging)"
 
 say "target: $SERIAL"
+if [ "$CMD" != "status" ]; then
+  say "NOTICE: proof-of-concept research tool for your own device — unlock erases all data, may brick the TV, voids warranty, and may break OTA/DRM. No warranty (MIT for original code); see DISCLAIMER.md."
+fi
 
 status_cmd() {
   say "state:             $(dev_state)"

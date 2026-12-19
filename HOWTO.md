@@ -8,8 +8,14 @@ build **15016191**, slot **`_a`**. Build `15640252` is also accepted by the
 script's fingerprint check but was not live-tested. Other builds / models are
 not supported.
 
-> The unlock step **erases your data** (Android asks for a factory data reset).
-> Use this only on a device you own.
+> [!WARNING]
+> **Proof-of-concept research tool — use at your own risk on a device you own.**
+> The unlock step **erases all data** (Android asks for a factory data reset),
+> can **brick the device**, voids warranty, may break OTA updates and
+> Widevine/DRM/streaming apps, and has security side effects. Not affiliated
+> with onn., Walmart, Google, Amlogic, Magisk, or Sva Launcher. No warranty —
+> read [`DISCLAIMER.md`](DISCLAIMER.md) first. Only commit to this on hardware
+> you can afford to lose, and turn off Network debugging after setup.
 
 ---
 

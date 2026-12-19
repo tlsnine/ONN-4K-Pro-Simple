@@ -1,5 +1,14 @@
 # onn 4K Pro 2026 (`jarvis2`) — app-only unlock + Magisk root
 
+> [!WARNING]
+> **Security research proof of concept (PoC) — use at your own risk, on a device you own.**
+> The unlock step **erases all data**, modifies verified-boot/TEE state, flashes
+> `init_boot` over fastboot, and **may brick the device**. It voids warranty, may
+> break OTA updates, and may break Widevine L1 / Netflix / DRM / Play
+> certification. Not affiliated with onn., Walmart, Google, Amlogic, Magisk, or
+> Sva Launcher. Read [`DISCLAIMER.md`](DISCLAIMER.md) before running anything.
+> Original code is MIT licensed; no warranty of any kind.
+
 Research proof-of-concept for the 2026 **onn. 4K Pro** (Amlogic S905X5M,
 `jarvis2` / `jarvis2_row`), Android 14, build **15016191**.
 
@@ -170,6 +179,7 @@ See [`packaging/README.md`](packaging/README.md#minimal-adbfastboot-no-platform-
 │   ├── apk/                 # manifest template, debug keystore, visual UI Java
 │   └── evidence/            # verification log, logcat captures, success screenshot
 ├── oneclick.sh              # one-click unlock + root driver (uses dist/)
+├── DISCLAIMER.md            # PoC / own-device / no-warranty disclaimer (read first)
 ├── ui.py                    # optional local guided web UI wrapping oneclick.sh
 ├── packaging/               # PyInstaller app builds (macOS/Linux) + instructions
 ├── dist/                    # prebuilt APKs, patched init_boot images, Magisk APK
@@ -273,4 +283,10 @@ upstream Magisk release.
   the validated unlock/root reference workflow.
 - Magisk (github.com/topjohnwu/Magisk)
 
-For research on your own device.
+## License and disclaimer
+
+Original code in this repository is **MIT licensed** — see [`LICENSE`](LICENSE).
+Bundled or downloaded third-party software (`Magisk`, `Sva Launcher`, Android
+platform-tools, vendor firmware images) remains under its own license and terms.
+This is a **proof of concept for research on your own device, with no warranty**;
+read [`DISCLAIMER.md`](DISCLAIMER.md) before use.

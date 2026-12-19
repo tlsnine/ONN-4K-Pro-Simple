@@ -1,5 +1,12 @@
 # Bundled desktop apps (macOS + Linux) & minimal platform-tools
 
+> **Proof-of-concept security research tool — use at your own risk on a device
+> you own.** Unlocking erases all data, may brick the TV, voids warranty, and
+> may break OTA/Widevine/DRM. Not affiliated with onn./Walmart/Google/Amlogic.
+> Original code is MIT licensed with no warranty; see [`../DISCLAIMER.md`](../DISCLAIMER.md).
+> Unsigned macOS builds require a one-time Gatekeeper bypass (below); only run
+> artifacts you trust or built yourself.
+
 ## Minimal adb/fastboot (no platform-tools install, no Python bundle)
 
 To use the CLI/UI from a clone without installing Android platform-tools, fetch

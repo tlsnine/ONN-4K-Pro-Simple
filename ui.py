@@ -665,6 +665,14 @@ pre#log { margin: 0; padding: 12px 14px; min-height: 140px; max-height: 320px; o
     </div>
   </header>
 
+  <div class="banner warn" role="note">
+    <strong>Proof of concept — use at your own risk on a device you own.</strong>
+    Unlocking <strong>erases all data</strong>, may <strong>brick</strong> the TV, voids
+    warranty, and may break OTA / Widevine / DRM / streaming apps. Not affiliated with
+    onn., Walmart, Google, Amlogic, Magisk, or Sva Launcher. Original code is MIT
+    licensed with no warranty — read <code>DISCLAIMER.md</code> before continuing.
+  </div>
+
   <div id="tool-banner" class="banner bad hidden"></div>
 
   <section class="statusbar" aria-live="polite">
