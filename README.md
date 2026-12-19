@@ -11,6 +11,7 @@ Magisk-patched `init_boot` for permanent root.
 
 > **Just want to unlock and root your box?** Follow the step-by-step
 > one-click guide in [`HOWTO.md`](HOWTO.md) — no compiler or build needed.
+> Prefer a guided interface? Run `python3 ui.py` and use the local web UI.
 
 Validated end-to-end on a clean, locked/green unit:
 
@@ -40,6 +41,18 @@ Full PoC runbook (ABI, payloads, stages 0-6): [`docs/RUNBOOK.md`](docs/RUNBOOK.m
 
 Step-by-step end-user guide: [`HOWTO.md`](HOWTO.md) (setup, running the
 script, what to do on the TV, troubleshooting, manual fallback).
+
+Prefer a guided interface? Start the local single-file web UI instead of the
+CLI (Python 3 stdlib only, binds `127.0.0.1`, opens your browser):
+
+```bash
+python3 ui.py
+```
+
+It shows the live device state (**LOCKED • NOT ROOTED** → **UNLOCKED • NOT
+ROOTED** → **UNLOCKED + ROOTED**), walks through the TV-side steps, streams
+the script output, and adds Continue/Cancel buttons. Cancel is cooperative and
+never interrupts a fastboot flash.
 
 `dist/` ships the prebuilt artifacts so you do **not** need a compiler:
 
@@ -77,6 +90,7 @@ superuser prompt / additional setup on the TV.
 │   ├── apk/                 # manifest template, debug keystore, visual UI Java
 │   └── evidence/            # verification log, logcat captures, success screenshot
 ├── oneclick.sh              # one-click unlock + root driver (uses dist/)
+├── ui.py                    # optional local guided web UI wrapping oneclick.sh
 ├── dist/                    # prebuilt APKs, patched init_boot images, Magisk APK
 ├── HOWTO.md                 # end-user guide for the one-click method
 └── magisk/

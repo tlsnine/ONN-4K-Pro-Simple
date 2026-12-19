@@ -61,6 +61,22 @@ chmod +x oneclick.sh
 - Running it again is safe: it skips the unlock if the box is already orange
   and skips the root step if Magisk is already active.
 
+### Guided UI (optional)
+
+If you prefer a browser wizard over the terminal, run from the repo folder:
+
+```bash
+python3 ui.py
+```
+
+It opens a local page (`127.0.0.1`, Python 3 stdlib only). The page shows the
+device state as **LOCKED • NOT ROOTED**, **UNLOCKED • NOT ROOTED**, or
+**UNLOCKED + ROOTED**, walks through the TV steps above, streams the script
+output, and gives you **Continue** buttons for the two manual prompts. A
+**Cancel** button stops at the next safe checkpoint — it never interrupts a
+`fastboot` flash. You still perform the same on-TV actions (Developer options,
+factory data reset, Magisk setup) described below.
+
 ## 4. What happens, and what you do on the TV
 
 The script prints its progress; you only have to do a few things on screen.
