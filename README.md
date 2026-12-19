@@ -9,6 +9,9 @@ HIDL service to root code execution in `systemcontrol`, then drives the
 OP-TEE AVB TA to flip the verified-boot lock state, and finally flashes a
 Magisk-patched `init_boot` for permanent root.
 
+> **Just want to unlock and root your box?** Follow the step-by-step
+> one-click guide in [`HOWTO.md`](HOWTO.md) — no compiler or build needed.
+
 Validated end-to-end on a clean, locked/green unit:
 
 - locked/green (pre) -> TEE `READ_LOCK_STATE` = 1
@@ -35,7 +38,8 @@ Full PoC runbook (ABI, payloads, stages 0-6): [`docs/RUNBOOK.md`](docs/RUNBOOK.m
 
 ## One-click (no build)
 
-Step-by-step end-user guide: [`HOWTO.md`](HOWTO.md).
+Step-by-step end-user guide: [`HOWTO.md`](HOWTO.md) (setup, running the
+script, what to do on the TV, troubleshooting, manual fallback).
 
 `dist/` ships the prebuilt artifacts so you do **not** need a compiler:
 

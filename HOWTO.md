@@ -4,7 +4,9 @@ This is the short guide for the one-click route. You do **not** need to compile
 anything — everything prebuilt is in `dist/`.
 
 Tested target: 2026 **onn 4K Pro** (`jarvis2` / `jarvis2_row`), Android 14,
-build **15016191**, slot **`_a`**. Other builds / models are not supported.
+build **15016191**, slot **`_a`**. Build `15640252` is also accepted by the
+script's fingerprint check but was not live-tested. Other builds / models are
+not supported.
 
 > The unlock step **erases your data** (Android asks for a factory data reset).
 > Use this only on a device you own.
@@ -42,7 +44,7 @@ build **15016191**, slot **`_a`**. Other builds / models are not supported.
 Unzip the bundle (or clone the repo) and from its folder:
 
 ```bash
-cd onn-strix-poc
+cd ONN-4K-Pro-Simple
 chmod +x oneclick.sh
 
 # optional: see what the script sees (read-only)
@@ -53,7 +55,9 @@ chmod +x oneclick.sh
 ```
 
 - With a single USB-attached device you can omit `--net`.
-- Pick Magisk 31.1 (default) or 30.7: add `--variant 30.7`.
+- Pick Magisk 31.1 (default) or 30.7: add `--variant 30.7`. Only the 31.1 app
+  APK is bundled; for 30.7 place `Magisk-v30.7.apk` (or set `MAGISK_APK=...`)
+  next to the script before running.
 - Running it again is safe: it skips the unlock if the box is already orange
   and skips the root step if Magisk is already active.
 
@@ -75,8 +79,10 @@ The script prints its progress; you only have to do a few things on screen.
    - When the **"Allow USB debugging?"** prompt appears (or after you
      re-enable Developer options → USB debugging), accept it.
    - If you used `--net`, the Wi-Fi network-debugging setting is cleared by
-     the reset — either re-enable it or just use USB (recommended, since
-     fastboot needs the cable anyway).
+     the reset. The script retries the network connection and, if a USB ADB
+     device appears, switches to it automatically — so plugging in USB (with
+     USB debugging accepted) is enough, or re-enable Network debugging on the
+     same IP:port.
 6. Script waits for boot, then checks `verifiedbootstate`:
    it should print `UNLOCK CONFIRMED — device is orange/unlocked.`
 
@@ -102,7 +108,7 @@ Done — the box is unlocked and rooted.
 | `unsupported build fingerprint` | this bundle only supports build `15016191` / `15640252`; your box is different |
 | `stage-6 run did not report` | `adb logcat -s SSMPOC:I` to see where it stopped; make sure the screen is on and the app was launched |
 | `lock state did not become 0` | the TEE write did not take (rare). Reboot and try again; share the `SSM_TEE*` log lines |
-| after factory reset the script waits forever | complete the TV setup wizard, then accept the ADB debugging prompt / re-enable Developer options + USB debugging |
+| after factory reset the script waits forever | complete the TV setup wizard, then accept the ADB debugging prompt / re-enable Developer options + USB debugging (or network debugging on the same IP:port) |
 | `fastboot device not found` | check the USB data cable is in the data-capable port, `fastboot devices` works, platform-tools installed |
 | `unexpected current-slot 'b'` | this bundle targets slot `_a`; the script stops before flashing |
 | `root check failed` | open the Magisk app on the TV, allow **Shell** under Superuser, finish additional setup, then re-run: `./oneclick.sh --net <ip>:5555 root` |
