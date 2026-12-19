@@ -17,6 +17,7 @@
 #   launcher-restore     re-enable the stock Google launcher and make it Home again
 #
 #   --disable-stock-launcher  with 'launcher': also disable the stock Google launcher
+#   --force-root              run the root flash even if root is already present
 #
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -33,6 +34,7 @@ SERIAL="${ANDROID_SERIAL:-}"
 NET=""
 CMD="auto"
 DISABLE_STOCK_LAUNCHER=0
+FORCE_ROOT=0
 SVA_PKG="com.sva.launcher"
 SVA_REPO="${SVA_LAUNCHER_REPO:-clay-36/Sva-launcher}"
 SVA_APK=""
@@ -57,6 +59,7 @@ Usage:
   launcher-restore        re-enable the stock Google launcher and make it Home again
 
   --disable-stock-launcher  with 'launcher': also disable the stock Google launcher
+  --force-root              run the root flash even if root is already present
 EOF
   exit 1
 }
@@ -67,6 +70,7 @@ while [ $# -gt 0 ]; do
     --serial|-s) SERIAL="${2:?}"; shift 2 ;;
     --variant) VARIANT="${2:?}"; shift 2 ;;
     --disable-stock-launcher) DISABLE_STOCK_LAUNCHER=1; shift ;;
+    --force-root) FORCE_ROOT=1; shift ;;
     status|unlock|root|auto|launcher|launcher-disable-stock|launcher-restore) CMD="$1"; shift ;;
     -h|--help) usage ;;
     *) echo "unknown argument: $1" >&2; usage ;;
@@ -272,11 +276,15 @@ unlock_cmd() {
   fi
 }
 
+is_rooted() {
+  adb_ shell 'su -c id 2>/dev/null || /debug_ramdisk/su -c id 2>/dev/null' 2>/dev/null | grep -q 'uid=0'
+}
+
 root_cmd() {
   check_build
   is_unlocked || die "device is not unlocked yet — run the unlock step first"
-  if adb_ shell 'su -c id 2>/dev/null || /debug_ramdisk/su -c id 2>/dev/null' 2>/dev/null | grep -q 'uid=0'; then
-    say "Root already present — skipping root."
+  if [ "$FORCE_ROOT" != "1" ] && is_rooted; then
+    say "Root already present — skipping root (use --force-root to reflash)."
     return 0
   fi
   local img="$DIST/new-boot-$VARIANT.img"
@@ -497,8 +505,14 @@ case "$CMD" in
   root)   root_cmd ;;
   auto)
     status_cmd >/dev/null 2>&1 || true
-    if ! is_unlocked; then unlock_cmd; fi
+    was_unlocked=0; was_rooted=0
+    if is_unlocked; then was_unlocked=1; fi
+    if is_rooted; then was_rooted=1; fi
+    unlock_cmd
     root_cmd
+    if [ "$was_unlocked" = "1" ] && [ "$was_rooted" = "1" ] && [ "$FORCE_ROOT" != "1" ]; then
+      say "Device is already unlocked and rooted — no changes needed."
+    fi
     ;;
   launcher) launcher_cmd "$DISABLE_STOCK_LAUNCHER" ;;
   launcher-disable-stock)

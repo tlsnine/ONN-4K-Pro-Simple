@@ -127,7 +127,13 @@ fails with `UPDATE_INCOMPATIBLE` — uninstall it first (this clears its setting
 ./oneclick.sh --net <device-ip>:5555 status    # read-only device state
 ./oneclick.sh --net <device-ip>:5555           # unlock if locked, then root
 ./oneclick.sh --net <device-ip>:5555 --variant 30.7 root
+./oneclick.sh --force-root                     # reflash root even if already rooted
 ```
+
+`./oneclick.sh` is idempotent on an already-unlocked/rooted device: it reports
+the skipped steps and exits 0 without changing anything. Use
+`./oneclick.sh --force-root` if you want to re-run the fastboot root flash on a
+device where root is already present.
 
 Requirements on the computer running it: `adb`, `fastboot` (Android
 platform-tools) and a USB data cable for the fastboot flash step. The script
