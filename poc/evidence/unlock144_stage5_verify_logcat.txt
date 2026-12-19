@@ -1,0 +1,65 @@
+--------- beginning of main
+12-19 15:43:12.538 10546 10546 I SSMPOC  : SSM_POC stage=5 overflow_mode=1 uid=10115 pid=10546
+12-19 15:43:12.538 10546 10546 I SSMPOC  : SSM_SELINUX u:r:untrusted_app:s0:c115,c256,c512,c768
+12-19 15:43:12.540 10546 10546 I SSMPOC  : SSM_SERVICE ok handle=0xf294a110
+12-19 15:43:12.546 10546 10546 I SSMPOC  : SSM_LAYOUT base=0xc5c8d000 dl_ok=1 fname=/data/app/~~XJswk1aPBUWdFP1O0gaNHA==/com.ssmpoc.tee-xEmqTmFllkZDqtWPAwzFtw==/lib/arm/libsysctl_v11.so
+12-19 15:43:12.546 10546 10546 I SSMPOC  : SSM_VTABLE_RANGE start=0xc5d06844 end=0xc5d06dac
+12-19 15:43:12.547 10546 10546 I SSMPOC  : SSM_VPTR idx=0 ptr=0xc5d06850 in_vtable=1
+12-19 15:43:12.547 10546 10546 I SSMPOC  : SSM_VTABLE vptr[0] slot=30 readSysfs
+12-19 15:43:12.547 10546 10546 I SSMPOC  : SSM_VTABLE vptr[0] slot=32 writeSysfsBin
+12-19 15:43:12.547 10546 10546 I SSMPOC  : SSM_VTABLE vptr[0] slot=43 getBootEnv
+12-19 15:43:12.547 10546 10546 I SSMPOC  : SSM_VTABLE vptr[0] slot=181 sysSSMReadNTypes
+12-19 15:43:12.547 10546 10546 I SSMPOC  : SSM_VTABLE vptr[0] slot=182 sysSSMWriteNTypes
+12-19 15:43:12.547 10546 10546 I SSMPOC  : SSM_VTABLE vptr[0] slot=303 readSysfsOri
+12-19 15:43:12.547 10546 10546 I SSMPOC  : SSM_VPTR idx=1 ptr=0xc5d06d3c in_vtable=1
+12-19 15:43:12.547 10546 10546 I SSMPOC  : SSM_VPTR idx=2 ptr=0xc5d06d54 in_vtable=1
+12-19 15:43:12.547 10546 10546 I SSMPOC  : SSM_DISPATCH read_slot=181 write_slot=182 writebin_slot=32 getenv_slot=43 readsysfs_slot=30 readsysfsori_slot=303
+12-19 15:43:12.547 10546 10546 I SSMPOC  : SSM_READ off=0 transport_ok=1 value=0x00000000
+12-19 15:43:12.547 10546 10546 I SSMPOC  : SSM_READ off=4 transport_ok=1 value=0x00000000
+12-19 15:43:12.547 10546 10546 I SSMPOC  : SSM_READ off=8 transport_ok=1 value=0x008a0000
+12-19 15:43:12.547 10546 10546 I SSMPOC  : SSM_READ off=12 transport_ok=1 value=0x00000000
+12-19 15:43:12.581 10546 10546 I SSMPOC  : SSM_READ off=2532 transport_ok=1 value=0x00000000
+12-19 15:43:12.584 10546 10546 I SSMPOC  : SSM_LEAK_WRITE transport_ok=1 ret=0x00000000
+12-19 15:43:12.584 10546 10546 I SSMPOC  : SSM_LEAK_RAW read_ok=1 w0=0x41414141 w1=0xcd4c2bea w2=0xf46772f8 w3=0x0060ed1b
+12-19 15:43:12.584 10546 10546 I SSMPOC  : SSM_LEAK canary=0xcd4c2bea saved_r4=0xf46772f8 saved_lr=0x0060ed1b pie_base_est=0x005e0000 lr_offset=0x2ed1a sentinel_ok=1 plausible=1
+12-19 15:43:12.584 10546 10546 I SSMPOC  : SSM_TEE5_PAYLOAD daemon_base=0x005e0000 canary=0xcd4c2bea N=2536 mode=read_lock_state func=2
+12-19 15:43:12.621 10546 10546 I SSMPOC  : SSM_TEE5_STAGE write_transport_ok=1 verify_ok=1
+12-19 15:43:12.621 10546 10546 I SSMPOC  : SSM_TEE5_FIRE calling sysSSMReadNTypes(0,2536,0)
+12-19 15:43:12.722 10546 10546 I SSMPOC  : SSM_TEE5_RETURN transport_ok=0 value=0x00000000
+12-19 15:43:12.973 10546 10546 I SSMPOC  : SSM_TEE5_RECONNECT attempts=1 ok=1
+12-19 15:43:12.974 10546 10546 I SSMPOC  : SSM_TEE_RESULT_A source=readSysfsOri transport_ok=1 result=0 got=1 len=0 raw= state=0
+12-19 15:43:12.974 10546 10546 I SSMPOC  : SSM_TEE_RESULT_B source=readSysfs transport_ok=1 result=0 got=1 len=3 value="   "
+12-19 15:43:13.092 10546 10546 I SSMPOC  : SSM_TEE_RESTORE write_transport_ok=1 read_ok=1 ok=1
+12-19 15:43:13.092 10546 10546 I SSMPOC  : SSM_RESULT stage=5 tee=read state=0 restored=1
+12-19 15:43:13.092 10546 10546 I F01POC  : SSM_POC stage=5 overflow_mode=1 uid=10115 pid=10546
+12-19 15:43:13.092 10546 10546 I F01POC  : SSM_SELINUX u:r:untrusted_app:s0:c115,c256,c512,c768
+12-19 15:43:13.092 10546 10546 I F01POC  : SSM_SERVICE ok handle=0xf294a110
+12-19 15:43:13.092 10546 10546 I F01POC  : SSM_LAYOUT base=0xc5c8d000 dl_ok=1 fname=/data/app/~~XJswk1aPBUWdFP1O0gaNHA==/com.ssmpoc.tee-xEmqTmFllkZDqtWPAwzFtw==/lib/arm/libsysctl_v11.so
+12-19 15:43:13.092 10546 10546 I F01POC  : SSM_VTABLE_RANGE start=0xc5d06844 end=0xc5d06dac
+12-19 15:43:13.092 10546 10546 I F01POC  : SSM_VPTR idx=0 ptr=0xc5d06850 in_vtable=1
+12-19 15:43:13.092 10546 10546 I F01POC  : SSM_VTABLE vptr[0] slot=30 readSysfs
+12-19 15:43:13.092 10546 10546 I F01POC  : SSM_VTABLE vptr[0] slot=32 writeSysfsBin
+12-19 15:43:13.092 10546 10546 I F01POC  : SSM_VTABLE vptr[0] slot=43 getBootEnv
+12-19 15:43:13.092 10546 10546 I F01POC  : SSM_VTABLE vptr[0] slot=181 sysSSMReadNTypes
+12-19 15:43:13.092 10546 10546 I F01POC  : SSM_VTABLE vptr[0] slot=182 sysSSMWriteNTypes
+12-19 15:43:13.092 10546 10546 I F01POC  : SSM_VTABLE vptr[0] slot=303 readSysfsOri
+12-19 15:43:13.092 10546 10546 I F01POC  : SSM_VPTR idx=1 ptr=0xc5d06d3c in_vtable=1
+12-19 15:43:13.092 10546 10546 I F01POC  : SSM_VPTR idx=2 ptr=0xc5d06d54 in_vtable=1
+12-19 15:43:13.092 10546 10546 I F01POC  : SSM_DISPATCH read_slot=181 write_slot=182 writebin_slot=32 getenv_slot=43 readsysfs_slot=30 readsysfsori_slot=303
+12-19 15:43:13.092 10546 10546 I F01POC  : SSM_READ off=0 transport_ok=1 value=0x00000000
+12-19 15:43:13.092 10546 10546 I F01POC  : SSM_READ off=4 transport_ok=1 value=0x00000000
+12-19 15:43:13.092 10546 10546 I F01POC  : SSM_READ off=8 transport_ok=1 value=0x008a0000
+12-19 15:43:13.092 10546 10546 I F01POC  : SSM_READ off=12 transport_ok=1 value=0x00000000
+12-19 15:43:13.092 10546 10546 I F01POC  : SSM_READ off=2532 transport_ok=1 value=0x00000000
+12-19 15:43:13.092 10546 10546 I F01POC  : SSM_LEAK_WRITE transport_ok=1 ret=0x00000000
+12-19 15:43:13.092 10546 10546 I F01POC  : SSM_LEAK_RAW read_ok=1 w0=0x41414141 w1=0xcd4c2bea w2=0xf46772f8 w3=0x0060ed1b
+12-19 15:43:13.092 10546 10546 I F01POC  : SSM_LEAK canary=0xcd4c2bea saved_r4=0xf46772f8 saved_lr=0x0060ed1b pie_base_est=0x005e0000 lr_offset=0x2ed1a sentinel_ok=1 plausible=1
+12-19 15:43:13.092 10546 10546 I F01POC  : SSM_TEE5_PAYLOAD daemon_base=0x005e0000 canary=0xcd4c2bea N=2536 mode=read_lock_state func=2
+12-19 15:43:13.092 10546 10546 I F01POC  : SSM_TEE5_STAGE write_transport_ok=1 verify_ok=1
+12-19 15:43:13.092 10546 10546 I F01POC  : SSM_TEE5_FIRE calling sysSSMReadNTypes(0,2536,0)
+12-19 15:43:13.092 10546 10546 I F01POC  : SSM_TEE5_RETURN transport_ok=0 value=0x00000000
+12-19 15:43:13.092 10546 10546 I F01POC  : SSM_TEE5_RECONNECT attempts=1 ok=1
+12-19 15:43:13.092 10546 10546 I F01POC  : SSM_TEE_RESULT_A source=readSysfsOri transport_ok=1 result=0 got=1 len=0 raw= state=0
+12-19 15:43:13.092 10546 10546 I F01POC  : SSM_TEE_RESULT_B source=readSysfs transport_ok=1 result=0 got=1 len=3 value="   "
+12-19 15:43:13.092 10546 10546 I F01POC  : SSM_TEE_RESTORE write_transport_ok=1 read_ok=1 ok=1
+12-19 15:43:13.092 10546 10546 I F01POC  : SSM_RESULT stage=5 tee=read state=0 restored=1
