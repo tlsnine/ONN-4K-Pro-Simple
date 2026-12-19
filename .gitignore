@@ -6,3 +6,6 @@ poc/libs/
 # misc
 __pycache__/
 .DS_Store
+
+# packaging output
+/build/
