@@ -7,5 +7,6 @@ poc/libs/
 __pycache__/
 .DS_Store
 
-# packaging output
+# packaging output / downloaded minimal platform-tools
 /build/
+/platform-tools/

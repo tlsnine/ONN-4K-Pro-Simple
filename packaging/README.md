@@ -1,4 +1,31 @@
-# Bundled desktop apps (macOS + Linux)
+# Bundled desktop apps (macOS + Linux) & minimal platform-tools
+
+## Minimal adb/fastboot (no platform-tools install, no Python bundle)
+
+To use the CLI/UI from a clone without installing Android platform-tools, fetch
+only the binaries into `./platform-tools`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/tlsnine/ONN-4K-Pro-Simple/main/packaging/fetch-platform-tools.sh | bash
+```
+
+(or `bash packaging/fetch-platform-tools.sh` from the repo). It downloads the
+pinned official platform-tools **37.0.3** archive (macOS ~17 MB, Linux ~10 MB),
+verifies its SHA-256, and extracts only `adb`, `fastboot`, `lib64/` and
+`NOTICE.txt` (~29 MB unpacked on macOS) into `./platform-tools`. `oneclick.sh`
+and `ui.py` use `./platform-tools/adb` and `./platform-tools/fastboot`
+automatically when present (explicit `ADB`/`FASTBOOT` env vars still win).
+
+Direct official downloads (same pinned version):
+
+- macOS: <https://dl.google.com/android/repository/platform-tools_r37.0.3-darwin.zip>
+- Linux: <https://dl.google.com/android/repository/platform-tools_r37.0.3-linux.zip>
+
+The self-contained apps below already include these minimal binaries (they add
+about 12 MB compressed to the macOS zip); if you worry about size, use the
+source/CLI route above instead of the bundled app.
+
+## Bundled desktop apps (macOS + Linux)
 
 The release artifacts are self-contained double-click apps built with
 PyInstaller. They bundle **Python, the UI, `oneclick.sh`, `dist/`, and Android

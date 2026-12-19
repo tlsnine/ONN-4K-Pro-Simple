@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# Download and stage the Android platform-tools needed by the bundled app.
+# Download minimal Android platform-tools (adb + fastboot only).
 #
-# Usage: packaging/fetch-platform-tools.sh <dest-dir> [darwin|linux]
+# Usage: packaging/fetch-platform-tools.sh [dest-dir] [darwin|linux]
+#   (default dest-dir: ./platform-tools in the current directory)
 #
 # Pinned to platform-tools 37.0.3 with SHA-256 verification. Only the files the
-# UI needs (adb, fastboot, runtime libs, NOTICE) are copied into <dest-dir>.
+# UI needs (adb, fastboot, runtime libs, NOTICE) are copied into <dest-dir>;
+# oneclick.sh and ui.py pick up ./platform-tools automatically.
 set -euo pipefail
 
-DEST="${1:?usage: fetch-platform-tools.sh <dest-dir> [darwin|linux]}"
+DEST="${1:-$PWD/platform-tools}"
 OS_RAW="${2:-$(uname -s)}"
 case "$OS_RAW" in
   Darwin|darwin|macos) OS="darwin" ;;
