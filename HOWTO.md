@@ -77,6 +77,39 @@ output, and gives you **Continue** buttons for the two manual prompts. A
 `fastboot` flash. You still perform the same on-TV actions (Developer options,
 factory data reset, Magisk setup) described below.
 
+Prefer no Python/terminal at all? Use the bundled desktop app from the
+repo's release artifacts (`ONN-4K-Pro-macOS-<arch>.zip` or
+`ONN-4K-Pro-Linux-x86_64.AppImage`) — see
+[`packaging/README.md`](packaging/README.md). On macOS the unsigned build
+needs a one-time Gatekeeper allow:
+
+- right-click **ONN 4K Pro.app** → **Open** → **Open**, or
+- `xattr -dr com.apple.quarantine "/Applications/ONN 4K Pro.app"` then open,
+  or (macOS 15+) try opening, then **System Settings → Privacy & Security →
+  Open Anyway**.
+
+### Optional: Sva Launcher (third-party home app)
+
+After the device is prepared you can install the latest
+[Sva Launcher](https://github.com/clay-36/Sva-launcher/releases) release and
+optionally disable the stock Google launcher. In the guided UI use the
+**Optional · Sva Launcher** card (tick “also disable stock Google launcher” if
+wanted). From the CLI:
+
+```bash
+./oneclick.sh launcher                           # latest release, verify SHA-256, set as Home
+./oneclick.sh --disable-stock-launcher launcher  # also disable the stock Google launcher
+./oneclick.sh launcher-disable-stock             # disable stock launcher later
+./oneclick.sh launcher-restore                   # re-enable stock Google launcher
+```
+
+The script downloads `app-release.apk` from the **latest** GitHub release,
+verifies the digest returned by the GitHub API, installs it, and makes Sva the
+default Home app. The stock Google launcher
+(`com.google.android.apps.tv.launcherx`) is only disabled after Sva is confirmed
+as the Home app, so you do not lose the home screen; `launcher-restore` brings
+it back and sets it as Home again.
+
 ## 4. What happens, and what you do on the TV
 
 The script prints its progress; you only have to do a few things on screen.

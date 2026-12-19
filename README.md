@@ -54,6 +54,67 @@ ROOTED** → **UNLOCKED + ROOTED**), walks through the TV-side steps, streams
 the script output, and adds Continue/Cancel buttons. Cancel is cooperative and
 never interrupts a fastboot flash.
 
+### Bundled desktop app (macOS / Linux, no Python needed)
+
+The `Package UI apps` GitHub Actions workflow builds self-contained bundles
+(Python runtime, UI, `oneclick.sh`, `dist/` and platform-tools 37.0.3 all
+inside): `ONN-4K-Pro-macOS-<arch>.zip` → **ONN 4K Pro.app**, and
+`ONN-4K-Pro-Linux-x86_64.AppImage` / `.tar.gz`. See
+[`packaging/README.md`](packaging/README.md) for build details. Windows is not
+packaged (a fork can port the driver).
+
+**macOS — allowing the unsigned app to run** (ad-hoc signed, not notarized;
+first launch is blocked by Gatekeeper):
+
+1. Unzip and right-click (Control-click) **ONN 4K Pro.app** → **Open** →
+   confirm **Open** (only needed once), **or** remove the quarantine flag:
+
+   ```bash
+   xattr -dr com.apple.quarantine "/Applications/ONN 4K Pro.app"
+   open "/Applications/ONN 4K Pro.app"
+   ```
+
+   (Use the real path if the app is in `~/Downloads` or elsewhere.) **or** on
+   macOS 15+: try to open once, then **System Settings → Privacy & Security →
+   Open Anyway**.
+
+2. The app opens the local UI in your browser; use **Quit UI** in the page
+   (or close the tab and wait for the idle timeout) to stop the server. Only
+   bypass Gatekeeper for builds you trust.
+
+**Linux:**
+
+```bash
+chmod +x ONN-4K-Pro-Linux-x86_64.AppImage
+./ONN-4K-Pro-Linux-x86_64.AppImage
+```
+
+If FUSE is unavailable, use `--appimage-extract-and-run` or extract the
+`.tar.gz` and run `./AppRun`.
+
+### Optional: Sva Launcher
+
+Install the latest [Sva Launcher](https://github.com/clay-36/Sva-launcher/releases)
+release (third-party GPLv3 Android TV launcher) and optionally disable the
+stock Google launcher:
+
+```bash
+./oneclick.sh launcher                           # latest release, verify digest, set as Home
+./oneclick.sh --disable-stock-launcher launcher  # also disable the stock Google launcher
+./oneclick.sh launcher-disable-stock             # disable stock later (Sva must be Home)
+./oneclick.sh launcher-restore                   # re-enable stock launcher + make it Home
+```
+
+`launcher` queries the GitHub API for the latest release, verifies the APK
+asset's SHA-256 digest, installs it over ADB, and sets `com.sva.launcher` as
+the `android.app.role.HOME` holder. The stock launcher
+(`com.google.android.apps.tv.launcherx` or older `com.google.android.tvlauncher`)
+is disabled only after Sva is confirmed to be Home; it can be re-enabled with
+`launcher-restore`. The bundled app's **Optional · Sva Launcher** card exposes
+the same actions (including a “disable stock” checkbox). If an existing
+`com.sva.launcher` is signed with a different key (e.g. a debug build), install
+fails with `UPDATE_INCOMPATIBLE` — uninstall it first (this clears its settings).
+
 `dist/` ships the prebuilt artifacts so you do **not** need a compiler:
 
 * `ssmpoc-teewrite-sdk34.apk` (stage 6 — the unlock write)
@@ -91,6 +152,7 @@ superuser prompt / additional setup on the TV.
 │   └── evidence/            # verification log, logcat captures, success screenshot
 ├── oneclick.sh              # one-click unlock + root driver (uses dist/)
 ├── ui.py                    # optional local guided web UI wrapping oneclick.sh
+├── packaging/               # PyInstaller app builds (macOS/Linux) + instructions
 ├── dist/                    # prebuilt APKs, patched init_boot images, Magisk APK
 ├── HOWTO.md                 # end-user guide for the one-click method
 └── magisk/
