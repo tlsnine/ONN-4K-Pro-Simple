@@ -10,6 +10,7 @@ cooperative Cancel button that never interrupts a fastboot flash.
 """
 
 import argparse
+import atexit
 import json
 import os
 import re
@@ -26,22 +27,73 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-ROOT = Path(__file__).resolve().parent
+def _resource_root():
+    """Directory holding bundled resources (source dir, or PyInstaller _MEIPASS)."""
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return Path(sys._MEIPASS)
+    return Path(__file__).resolve().parent
+
+
+ROOT = _resource_root()
 ONECLICK = ROOT / "oneclick.sh"
 DIST = ROOT / "dist"
-ALLOWED_CMDS = ("status", "unlock", "root", "auto")
+BUNDLED_TOOLS = ROOT / "platform-tools"
+ALLOWED_CMDS = (
+    "status",
+    "unlock",
+    "root",
+    "auto",
+    "launcher",
+    "launcher-disable-stock",
+    "launcher-restore",
+)
 VARIANTS = ("31.1", "30.7")
 SERIAL_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
 NET_RE = re.compile(r"^[A-Za-z0-9._-]+:\d{1,5}$")
 PROPS_TTL = 1.5
 
 TOKEN = secrets.token_urlsafe(18)
-ADB = os.environ.get("ADB") or "adb"
-FASTBOOT = os.environ.get("FASTBOOT") or "fastboot"
+
+
+def _prepare_tool(path):
+    """Ensure a bundled tool is executable; copy to temp if the bundle is read-only."""
+    try:
+        if os.access(path, os.X_OK):
+            return str(path)
+        os.chmod(path, os.stat(path).st_mode | 0o111)
+        if os.access(path, os.X_OK):
+            return str(path)
+    except OSError:
+        pass
+    try:
+        tmp = Path(tempfile.mkdtemp(prefix="onn-ui-tools-"))
+        dst = tmp / path.name
+        shutil.copyfile(path, dst)
+        os.chmod(dst, 0o755)
+        atexit.register(shutil.rmtree, tmp, ignore_errors=True)
+        return str(dst)
+    except OSError:
+        return str(path)
+
+
+def _resolve_tool(env_name, exe):
+    val = os.environ.get(env_name)
+    if val:
+        return val
+    for cand in (BUNDLED_TOOLS / exe, BUNDLED_TOOLS / "bin" / exe):
+        if cand.is_file():
+            return _prepare_tool(cand)
+    return shutil.which(exe) or exe
+
+
+ADB = _resolve_tool("ADB", "adb")
+FASTBOOT = _resolve_tool("FASTBOOT", "fastboot")
 BASH = shutil.which("bash") or "/bin/bash"
 
 JOB_LOCK = threading.Lock()
 CURRENT_JOB = None
+LAST_ACTIVITY = time.monotonic()
+STOP_EVENT = threading.Event()
 
 
 def tool_exists(cmd):
@@ -71,12 +123,62 @@ def run_cmd(argv, timeout):
 
 
 _DETAIL_CACHE = {}
+_LAUNCHER_CACHE = {}
 _DETAIL_LOCK = threading.Lock()
+LAUNCHER_TTL = 3.0
 
 
 def invalidate_details():
     with _DETAIL_LOCK:
         _DETAIL_CACHE.clear()
+        _LAUNCHER_CACHE.clear()
+
+
+def get_launcher_info(serial):
+    """Read Sva Launcher / stock launcher state (cached separately, slower poll)."""
+    now = time.time()
+    with _DETAIL_LOCK:
+        hit = _LAUNCHER_CACHE.get(serial)
+        if hit and now - hit[0] < LAUNCHER_TTL:
+            return dict(hit[1])
+    script = (
+        'echo sva_installed=$(pm list packages 2>/dev/null | grep -c "^package:com.sva.launcher$"); '
+        'echo sva_version=$(dumpsys package com.sva.launcher 2>/dev/null | grep -m1 versionName= | tr -d " "); '
+        'echo stock_pkg=$(pm list packages 2>/dev/null | grep -m1 -E "^package:com.google.android.(apps.tv.launcherx|tvlauncher)$"); '
+        'echo stock_disabled=$(pm list packages -d 2>/dev/null | grep -c -E "^package:com.google.android.(apps.tv.launcherx|tvlauncher)$"); '
+        'echo home_holder=$(cmd role get-role-holders android.app.role.HOME --user 0 2>/dev/null | head -1); '
+        'echo home_activity=$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null | tail -1)'
+    )
+    _, out = run_cmd([ADB, "-s", serial, "shell", script], timeout=6)
+    vals = {}
+    for line in out.replace("\r", "").splitlines():
+        if "=" in line:
+            k, v = line.split("=", 1)
+            vals[k.strip()] = v.strip()
+    sva_ver = vals.get("sva_version", "")
+    if sva_ver.startswith("versionName="):
+        sva_ver = sva_ver.split("=", 1)[1]
+    stock_pkg = vals.get("stock_pkg", "")
+    if stock_pkg.startswith("package:"):
+        stock_pkg = stock_pkg[len("package:"):]
+    try:
+        stock_disabled = int(vals.get("stock_disabled", "0") or "0") > 0 and bool(stock_pkg)
+    except ValueError:
+        stock_disabled = False
+    home_holder = vals.get("home_holder", "")
+    home_activity = vals.get("home_activity", "")
+    info = {
+        "sva_installed": vals.get("sva_installed", "0").strip() == "1",
+        "sva_version": sva_ver,
+        "stock_pkg": stock_pkg,
+        "stock_disabled": stock_disabled,
+        "home_holder": home_holder,
+        "home_activity": home_activity,
+        "sva_is_home": ("com.sva.launcher" in home_holder) or ("com.sva.launcher/" in home_activity),
+    }
+    with _DETAIL_LOCK:
+        _LAUNCHER_CACHE[serial] = (time.time(), dict(info))
+    return info
 
 
 def get_details(serial):
@@ -228,6 +330,7 @@ def compute_state(serial_filter=None):
         return state
 
     det = get_details(selected["serial"])
+    det.update(get_launcher_info(selected["serial"]))
     det["state"] = "device"
     det["model"] = selected.get("model", det.get("model", ""))
     state["device"] = det
@@ -261,6 +364,9 @@ class Job:
         env["ONECLICK_UI"] = "1"
         env["ONECLICK_CANCEL_FILE"] = self.cancel_file
         env["PYTHONUNBUFFERED"] = "1"
+        # Make oneclick.sh use the same (possibly bundled) adb/fastboot.
+        env["ADB"] = ADB
+        env["FASTBOOT"] = FASTBOOT
         self.proc = subprocess.Popen(
             argv,
             cwd=str(ROOT),
@@ -410,6 +516,7 @@ HTML = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="ui-token" content="__UI_TOKEN__">
 <title>ONN 4K Pro — Unlock + Root</title>
 <style>
 :root {
@@ -547,7 +654,10 @@ pre#log { margin: 0; padding: 12px 14px; min-height: 140px; max-height: 320px; o
       <strong>ONN 4K Pro</strong>
       <span>Unlock + Root guided setup</span>
     </div>
-    <span class="badge">local · 127.0.0.1</span>
+    <div class="brand">
+      <span class="badge">local · 127.0.0.1</span>
+      <button id="btn-quit" class="small" type="button" title="Stop the local UI server">Quit UI</button>
+    </div>
   </header>
 
   <div id="tool-banner" class="banner bad hidden"></div>
@@ -612,6 +722,22 @@ pre#log { margin: 0; padding: 12px 14px; min-height: 140px; max-height: 320px; o
     </div>
   </section>
 
+  <section class="card" id="card-launcher">
+    <h2>Optional · Sva Launcher <span class="tag" id="launcher-tag">optional</span></h2>
+    <p>Download and install the <strong>latest</strong> <a href="https://github.com/clay-36/Sva-launcher/releases" target="_blank" rel="noopener noreferrer" style="color: var(--blue)">Sva Launcher</a> release (third‑party GPLv3 Android TV launcher), set it as the Home app, and optionally disable the stock Google launcher. Reversible.</p>
+    <p class="note" id="launcher-status">Checking launcher state…</p>
+    <div class="row">
+      <button id="btn-install-launcher" class="primary" type="button">Install / update Sva Launcher</button>
+      <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+        <input type="checkbox" id="chk-disable-stock"> also disable stock Google launcher
+      </label>
+    </div>
+    <div class="row">
+      <button id="btn-toggle-stock" type="button">Disable stock Google launcher</button>
+      <span id="launcher-note" class="device-meta"></span>
+    </div>
+  </section>
+
   <section class="logwrap">
     <header>
       <span>Activity log</span>
@@ -621,6 +747,13 @@ pre#log { margin: 0; padding: 12px 14px; min-height: 140px; max-height: 320px; o
   </section>
 
   <p class="privacy">Everything runs locally on this computer. The UI drives <code>oneclick.sh</code> and never sends data anywhere.</p>
+</div>
+
+<div id="stopped" class="modal-back hidden" role="dialog" aria-modal="true" aria-labelledby="stopped-title">
+  <div class="modal">
+    <h3 id="stopped-title">UI stopped</h3>
+    <p>The local server has shut down. You can close this tab.</p>
+  </div>
 </div>
 
 <div id="modal-back" class="modal-back hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
@@ -637,7 +770,8 @@ pre#log { margin: 0; padding: 12px 14px; min-height: 140px; max-height: 320px; o
 <script>
 (function () {
   "use strict";
-  const token = new URLSearchParams(location.search).get("t") || "";
+  const tokenMeta = document.querySelector('meta[name="ui-token"]');
+  const token = tokenMeta ? tokenMeta.content : "";
   const $ = (id) => document.getElementById(id);
   const PHASES = {
     no_tools:     { label: "ADB TOOLS MISSING", cls: "error" },
@@ -649,7 +783,11 @@ pre#log { margin: 0; padding: 12px 14px; min-height: 140px; max-height: 320px; o
     unlocked:     { label: "UNLOCKED • NOT ROOTED", cls: "unlocked" },
     rooted:       { label: "UNLOCKED + ROOTED", cls: "rooted" }
   };
-  const CMD_LABEL = { status: "status check", unlock: "unlock", root: "Magisk root", auto: "unlock + root" };
+  const CMD_LABEL = {
+    status: "status check", unlock: "unlock", root: "Magisk root", auto: "unlock + root",
+    "launcher": "Sva Launcher install", "launcher-disable-stock": "disable stock launcher",
+    "launcher-restore": "restore stock launcher"
+  };
 
   let state = null;
   let selectedSerial = "";
@@ -658,16 +796,18 @@ pre#log { margin: 0; padding: 12px 14px; min-height: 140px; max-height: 320px; o
   let lastLog = null;
   let lastJobId = null;
   let modalResolve = null;
+  let uiStopped = false;
 
   async function api(path, opts) {
     const o = opts || {};
     const headers = Object.assign({ "X-UI-Token": token }, o.headers || {});
     if (o.body) headers["Content-Type"] = "application/json";
-    const res = await fetch(path + (path.includes("?") ? "&" : "?") + "t=" + encodeURIComponent(token), {
+    const res = await fetch(path, {
       method: o.method || "GET",
       headers,
       body: o.body ? JSON.stringify(o.body) : undefined,
-      cache: "no-store"
+      cache: "no-store",
+      credentials: "omit"
     });
     let data = null;
     try { data = await res.json(); } catch (e) { data = null; }
@@ -877,6 +1017,52 @@ pre#log { margin: 0; padding: 12px 14px; min-height: 140px; max-height: 320px; o
       rootNote.textContent = phase === "locked" ? "Unlock the device first." : "Unlock first.";
     }
 
+    // optional Sva Launcher card
+    const launcherTag = $("launcher-tag");
+    const launcherStatus = $("launcher-status");
+    const btnInstallLauncher = $("btn-install-launcher");
+    const chkDisableStock = $("chk-disable-stock");
+    const btnToggleStock = $("btn-toggle-stock");
+    const launcherNote = $("launcher-note");
+    const online = !!(dev && dev.state === "device");
+    const svaInstalled = !!(dev && dev.sva_installed);
+    const svaVersion = (dev && dev.sva_version) || "";
+    const stockPkg = (dev && dev.stock_pkg) || "";
+    const stockDisabled = !!(dev && dev.stock_disabled);
+    const svaHome = !!(dev && dev.sva_is_home);
+    const canLauncher = online && supported && tools.adb && !running;
+    $("card-launcher").className = "card" + (canLauncher ? "" : " dim");
+    launcherTag.textContent = svaInstalled ? ("installed" + (svaVersion ? " v" + svaVersion : "")) : "optional";
+    if (!online) {
+      launcherStatus.className = "note";
+      launcherStatus.textContent = "Connect a device to install or manage the optional launcher.";
+    } else {
+      const bits = [];
+      bits.push(svaInstalled
+        ? ("Sva Launcher " + (svaVersion ? "v" + svaVersion + " " : "") + "installed" + (svaHome ? " and set as Home" : " (not Home yet)"))
+        : "Sva Launcher not installed");
+      if (stockPkg) bits.push("stock Google launcher (" + stockPkg + "): " + (stockDisabled ? "DISABLED" : "enabled"));
+      else bits.push("stock Google launcher package not detected");
+      launcherStatus.className = "note " + (svaInstalled ? (stockDisabled ? "warn" : "ok") : "");
+      launcherStatus.textContent = bits.join(" · ");
+    }
+    btnInstallLauncher.disabled = !canLauncher;
+    btnInstallLauncher.textContent = svaInstalled ? "Update Sva Launcher (latest)" : "Install Sva Launcher (latest)";
+    chkDisableStock.disabled = !canLauncher;
+    if (stockDisabled) {
+      btnToggleStock.textContent = "Re-enable stock Google launcher";
+      btnToggleStock.disabled = !canLauncher;
+      launcherNote.textContent = "Re-enables Google TV Home and sets it back as Home (Sva stays installed).";
+    } else {
+      btnToggleStock.textContent = "Disable stock Google launcher";
+      const canDisable = canLauncher && svaInstalled && svaHome && !!stockPkg;
+      btnToggleStock.disabled = !canDisable;
+      if (!svaInstalled) launcherNote.textContent = "Install Sva Launcher first.";
+      else if (!svaHome) launcherNote.textContent = "Set Sva Launcher as Home first (run install).";
+      else if (!stockPkg) launcherNote.textContent = "Stock Google launcher package not detected.";
+      else launcherNote.textContent = running ? "Wait for the current task to finish." : "Sva Launcher is Home; disabling stock is reversible.";
+    }
+
     // job bar
     renderJob(job);
 
@@ -954,19 +1140,36 @@ pre#log { margin: 0; padding: 12px 14px; min-height: 140px; max-height: 320px; o
   }
 
   async function poll() {
+    if (uiStopped) return;
     try {
       const q = selectedSerial ? ("?serial=" + encodeURIComponent(selectedSerial)) : "";
       const s = await api("/api/state" + q);
+      if (uiStopped) return;
       state = s;
       renderState();
     } catch (e) {
-      $("log-state").textContent = "UI connection issue: " + e.message;
+      if (!uiStopped) $("log-state").textContent = "UI connection issue: " + e.message;
     }
   }
   async function loop() {
+    if (uiStopped) return;
     await poll();
-    setTimeout(loop, 1000);
+    if (!uiStopped) setTimeout(loop, 1000);
   }
+
+  $("btn-quit").addEventListener("click", async () => {
+    const jobRunning = !!(state && state.job && state.job.running);
+    const ok = await showModal(
+      "Stop the local UI?",
+      jobRunning
+        ? "A task is running. It will be cancelled safely at the next checkpoint (never mid-flash), then the local server stops."
+        : "The local server stops and this page stops updating. Close this tab afterwards.",
+      "Stop UI", "danger");
+    if (!ok) return;
+    uiStopped = true;
+    try { await api("/api/shutdown", { method: "POST", body: {} }); } catch (e) { /* server may already be gone */ }
+    $("stopped").classList.remove("hidden");
+  });
 
   $("device-select").addEventListener("change", () => {
     selectedSerial = $("device-select").value;
@@ -1006,9 +1209,9 @@ pre#log { margin: 0; padding: 12px 14px; min-height: 140px; max-height: 320px; o
     };
   }
 
-  async function runJob(cmd) {
+  async function runJob(cmd, extra) {
     try {
-      const r = await api("/api/run", { method: "POST", body: Object.assign({ cmd: cmd }, actionArg()) });
+      const r = await api("/api/run", { method: "POST", body: Object.assign({ cmd: cmd }, actionArg(), extra || {}) });
       lastLog = null;
       state = state || {};
       state.job = r.job;
@@ -1034,6 +1237,31 @@ pre#log { margin: 0; padding: 12px 14px; min-height: 140px; max-height: 320px; o
       "Flash & install root", "success");
     if (ok) runJob("root");
   });
+
+  $("btn-install-launcher").addEventListener("click", async () => {
+    const alsoDisable = $("chk-disable-stock").checked;
+    const ok = await showModal(
+      "Install latest Sva Launcher?",
+      "Downloads the latest Sva Launcher release from github.com/clay-36/Sva-launcher, verifies its SHA-256 digest, installs it over ADB and sets it as the Home app." +
+        (alsoDisable ? " The stock Google launcher will also be disabled (you can re-enable it here later)." : ""),
+      "Install Sva Launcher", "primary");
+    if (ok) runJob("launcher", { disable_stock: alsoDisable });
+  });
+
+  $("btn-toggle-stock").addEventListener("click", async () => {
+    const disabling = btnToggleStockLabel() === "disable";
+    const ok = await showModal(
+      disabling ? "Disable stock Google launcher?" : "Re-enable stock Google launcher?",
+      disabling
+        ? "Sva Launcher must already be the Home app (checked above). The stock Google TV launcher package will be disabled for this user. You can re-enable it from this page."
+        : "Re-enable the stock Google launcher and set it back as the Home app. Sva Launcher stays installed.",
+      disabling ? "Disable stock launcher" : "Re-enable stock launcher", disabling ? "danger" : "success");
+    if (ok) runJob(disabling ? "launcher-disable-stock" : "launcher-restore");
+  });
+
+  function btnToggleStockLabel() {
+    return (state && state.device && state.device.stock_disabled) ? "enable" : "disable";
+  }
 
   $("btn-continue").addEventListener("click", async () => {
     busySending = true;
@@ -1067,17 +1295,42 @@ pre#log { margin: 0; padding: 12px 14px; min-height: 140px; max-height: 320px; o
 """
 
 
+def _request_shutdown(server):
+    time.sleep(0.15)
+    print("Shutdown requested from UI.", flush=True)
+    server.shutdown()
+
+
 class Handler(BaseHTTPRequestHandler):
-    server_version = "onn-ui/1"
+    server_version = "onn-ui/2"
 
     def log_message(self, fmt, *args):
         pass
 
-    def _auth(self, qs):
-        if self.headers.get("X-UI-Token") == TOKEN:
+    def _touch(self):
+        global LAST_ACTIVITY
+        LAST_ACTIVITY = time.monotonic()
+
+    def _allowed_hosts(self):
+        port = self.server.server_address[1]
+        hosts = ["127.0.0.1:%d" % port, "localhost:%d" % port]
+        if port == 80:
+            hosts += ["127.0.0.1", "localhost"]
+        return hosts
+
+    def _host_ok(self):
+        host = (self.headers.get("Host") or "").strip().lower()
+        return host in self._allowed_hosts()
+
+    def _origin_ok(self):
+        origin = self.headers.get("Origin")
+        if origin is None:
             return True
-        vals = qs.get("t", [])
-        return bool(vals) and secrets.compare_digest(vals[0], TOKEN)
+        return origin.rstrip("/").lower() in {"http://" + h for h in self._allowed_hosts()}
+
+    def _auth(self):
+        tok = self.headers.get("X-UI-Token") or ""
+        return secrets.compare_digest(tok, TOKEN)
 
     def _send(self, code, body, ctype="application/json", extra=None):
         if isinstance(body, str):
@@ -1087,30 +1340,41 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
         for k, v in (extra or {}).items():
             self.send_header(k, v)
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except OSError:
+            pass
 
     def _json(self, code, obj):
         self._send(code, json.dumps(obj), "application/json")
 
     def do_GET(self):
+        self._touch()
+        if not self._host_ok():
+            self._send(403, "Forbidden host", "text/plain")
+            return
         parsed = urlparse(self.path)
         qs = parse_qs(parsed.query)
-        if not self._auth(qs):
-            self._send(403, "Forbidden — open the URL printed by ui.py", "text/plain")
-            return
         if parsed.path == "/":
             csp = (
                 "default-src 'none'; style-src 'unsafe-inline'; "
                 "script-src 'unsafe-inline'; connect-src 'self'; "
-                "img-src data:; base-uri 'none'; form-action 'none'"
+                "img-src data:; base-uri 'none'; form-action 'none'; "
+                "frame-ancestors 'none'"
             )
-            self._send(200, HTML, "text/html", {"Content-Security-Policy": csp})
+            page = HTML.replace("__UI_TOKEN__", TOKEN)
+            self._send(200, page, "text/html", {"Content-Security-Policy": csp})
             return
         if parsed.path == "/api/state":
+            if not self._auth():
+                self._json(403, {"error": "forbidden"})
+                return
             serial = qs.get("serial", [""])[0]
             serial = serial if SERIAL_RE.match(serial or "") else ""
             self._json(200, compute_state(serial or None))
@@ -1118,11 +1382,21 @@ class Handler(BaseHTTPRequestHandler):
         self._json(404, {"error": "not found"})
 
     def do_POST(self):
-        parsed = urlparse(self.path)
-        qs = parse_qs(parsed.query)
-        if not self._auth(qs):
+        self._touch()
+        if not self._host_ok():
+            self._json(403, {"error": "forbidden host"})
+            return
+        if not self._origin_ok():
+            self._json(403, {"error": "forbidden origin"})
+            return
+        sfs = self.headers.get("Sec-Fetch-Site")
+        if sfs is not None and sfs not in ("same-origin", "none"):
+            self._json(403, {"error": "forbidden site"})
+            return
+        if not self._auth():
             self._json(403, {"error": "forbidden"})
             return
+        parsed = urlparse(self.path)
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
@@ -1168,6 +1442,9 @@ class Handler(BaseHTTPRequestHandler):
             ok = ("connected to" in out)
             invalidate_details()
             self._json(200, {"ok": ok, "output": out.strip() or ("exit %s" % rc)})
+        elif parsed.path == "/api/shutdown":
+            self._json(200, {"ok": True})
+            threading.Thread(target=_request_shutdown, args=(self.server,), daemon=True).start()
         else:
             self._json(404, {"error": "not found"})
 
@@ -1197,6 +1474,8 @@ class Handler(BaseHTTPRequestHandler):
             argv += ["--net", net]
         if serial:
             argv += ["--serial", serial]
+        if cmd == "launcher" and data.get("disable_stock"):
+            argv += ["--disable-stock-launcher"]
         argv += ["--variant", variant, cmd]
 
         invalidate_details()
@@ -1207,10 +1486,27 @@ class Handler(BaseHTTPRequestHandler):
         self._json(200, {"ok": True, "job": job.snapshot()})
 
 
+def _idle_watcher(server, timeout):
+    while not STOP_EVENT.wait(1.0):
+        job = current_job()
+        if job is not None and not job.finished:
+            continue
+        if timeout > 0 and time.monotonic() - LAST_ACTIVITY >= timeout:
+            print("Idle for %d seconds — shutting down." % timeout, flush=True)
+            server.shutdown()
+            return
+
+
 def main():
     parser = argparse.ArgumentParser(description="Local guided web UI for oneclick.sh")
     parser.add_argument("--no-browser", action="store_true", help="do not open a browser")
     parser.add_argument("--port", type=int, default=0, help="port (default: random free port)")
+    parser.add_argument(
+        "--idle-timeout",
+        type=int,
+        default=300,
+        help="shut down after N seconds with no open UI (0 disables; default 300)",
+    )
     args = parser.parse_args()
 
     if not ONECLICK.is_file():
@@ -1224,12 +1520,16 @@ def main():
         sys.exit(1)
     server.daemon_threads = True
     port = server.server_address[1]
-    url = "http://127.0.0.1:%d/?t=%s" % (port, TOKEN)
+    url = "http://127.0.0.1:%d/" % port
 
     print("ONN 4K Pro UI: %s" % url)
-    print("Press Ctrl-C to stop.")
+    print("Press Ctrl-C (or Quit UI in the page) to stop.")
     if not args.no_browser:
         threading.Timer(0.25, lambda: webbrowser.open(url)).start()
+    if args.idle_timeout > 0:
+        threading.Thread(
+            target=_idle_watcher, args=(server, args.idle_timeout), daemon=True
+        ).start()
 
     sys.stdout.flush()
     try:
@@ -1237,6 +1537,7 @@ def main():
     except KeyboardInterrupt:
         print("\nStopping…")
     finally:
+        STOP_EVENT.set()
         shutdown_job()
         server.server_close()
 
