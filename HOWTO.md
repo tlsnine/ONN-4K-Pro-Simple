@@ -120,6 +120,22 @@ default Home app. The stock Google launcher
 as the Home app, so you do not lose the home screen; `launcher-restore` brings
 it back and sets it as Home again.
 
+### Optional: disable OTA updates
+
+To stop Android's automatic system-update scheduling (so a future OTA does not
+patch the exploit or replace the patched `init_boot`):
+
+```bash
+./oneclick.sh ota-disable    # sets ota_disable_automatic_update=1 (verified)
+./oneclick.sh ota-enable     # back to 0
+./oneclick.sh ota-status     # check current value
+./oneclick.sh --disable-ota root   # or combine with root/auto
+```
+
+Manual system updates remain available; app updates are separate. The guided
+UI has an **Optional · OTA updates** card with the same toggle. The setting can
+be reverted at any time.
+
 ## 4. What happens, and what you do on the TV
 
 The script prints its progress; you only have to do a few things on screen.

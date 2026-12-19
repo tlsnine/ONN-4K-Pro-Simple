@@ -124,6 +124,24 @@ the same actions (including a “disable stock” checkbox). If an existing
 `com.sva.launcher` is signed with a different key (e.g. a debug build), install
 fails with `UPDATE_INCOMPATIBLE` — uninstall it first (this clears its settings).
 
+### Optional: disable OTA updates
+
+Keep the tested build from being patched or having root overwritten by an OTA:
+
+```bash
+./oneclick.sh ota-disable          # settings put global ota_disable_automatic_update 1
+./oneclick.sh ota-enable           # set it back to 0
+./oneclick.sh ota-status           # read the current value
+./oneclick.sh --disable-ota root   # disable after a root/auto run
+```
+
+This sets Android's `ota_disable_automatic_update` preference (read back and
+verified), which disables automatic **system-update scheduling**; manual system
+updates remain available and app updates are a separate setting. It is
+reversible. The guided UI has an **Optional · OTA updates** card with the same
+toggle (state shown as enabled / disabled / default). A root fallback is used
+if the shell cannot write the setting.
+
 `dist/` ships the prebuilt artifacts so you do **not** need a compiler:
 
 * `ssmpoc-teewrite-sdk34.apk` (stage 6 — the unlock write)
