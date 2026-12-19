@@ -6,7 +6,7 @@
 # Usage:
 #   ./oneclick.sh [--net IP:PORT] [--serial SERIAL] [--variant 31.1|30.7]
 #                 [--disable-stock-launcher]
-#                 [auto|status|unlock|root|launcher|launcher-disable-stock|launcher-restore]
+#                 [auto|status|unlock|root|launcher|launcher-disable-stock|launcher-restore|ota-disable|ota-enable|ota-status]
 #
 #   auto                 default — unlock if still locked, then root if not rooted yet
 #   status               read-only: print device state
@@ -15,9 +15,13 @@
 #   launcher             download + install the latest Sva Launcher release, set as Home
 #   launcher-disable-stock  disable the stock Google launcher (Sva must be Home)
 #   launcher-restore     re-enable the stock Google launcher and make it Home again
+#   ota-disable          disable automatic system updates (ota_disable_automatic_update=1)
+#   ota-enable           re-enable automatic system updates (setting 0)
+#   ota-status           read the automatic system-update setting
 #
 #   --disable-stock-launcher  with 'launcher': also disable the stock Google launcher
 #   --force-root              run the root flash even if root is already present
+#   --disable-ota             with auto/root: also disable automatic system updates
 #
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -35,6 +39,8 @@ NET=""
 CMD="auto"
 DISABLE_STOCK_LAUNCHER=0
 FORCE_ROOT=0
+DISABLE_OTA=0
+OTA_KEY="ota_disable_automatic_update"
 SVA_PKG="com.sva.launcher"
 SVA_REPO="${SVA_LAUNCHER_REPO:-clay-36/Sva-launcher}"
 SVA_APK=""
@@ -47,8 +53,8 @@ usage() {
   cat <<'EOF'
 Usage:
   ./oneclick.sh [--net IP:PORT] [--serial SERIAL] [--variant 31.1|30.7]
-                [--disable-stock-launcher]
-                [auto|status|unlock|root|launcher|launcher-disable-stock|launcher-restore]
+                [--disable-stock-launcher] [--force-root] [--disable-ota]
+                [auto|status|unlock|root|launcher|launcher-disable-stock|launcher-restore|ota-disable|ota-enable|ota-status]
 
   auto                    default — unlock if still locked, then root if not rooted yet
   status                  read-only: print device state
@@ -57,9 +63,13 @@ Usage:
   launcher                download + install the latest Sva Launcher release, set as Home
   launcher-disable-stock  disable the stock Google launcher (Sva must be Home)
   launcher-restore        re-enable the stock Google launcher and make it Home again
+  ota-disable             disable automatic system updates (manual updates stay available)
+  ota-enable              re-enable automatic system updates
+  ota-status              read the automatic system-update setting
 
   --disable-stock-launcher  with 'launcher': also disable the stock Google launcher
   --force-root              run the root flash even if root is already present
+  --disable-ota             with auto/root: also disable automatic system updates
 EOF
   exit 1
 }
@@ -71,7 +81,8 @@ while [ $# -gt 0 ]; do
     --variant) VARIANT="${2:?}"; shift 2 ;;
     --disable-stock-launcher) DISABLE_STOCK_LAUNCHER=1; shift ;;
     --force-root) FORCE_ROOT=1; shift ;;
-    status|unlock|root|auto|launcher|launcher-disable-stock|launcher-restore) CMD="$1"; shift ;;
+    --disable-ota) DISABLE_OTA=1; shift ;;
+    status|unlock|root|auto|launcher|launcher-disable-stock|launcher-restore|ota-disable|ota-enable|ota-status) CMD="$1"; shift ;;
     -h|--help) usage ;;
     *) echo "unknown argument: $1" >&2; usage ;;
   esac
@@ -157,6 +168,7 @@ status_cmd() {
   say "vbmeta.state:      $(prop ro.boot.vbmeta.device_state)"
   say "selinux:           $(adb_ shell getenforce 2>/dev/null | tr -d '\r' || true)"
   say "root:              $(adb_ shell 'su -c id 2>/dev/null || /debug_ramdisk/su -c id 2>/dev/null' 2>/dev/null | head -1 | tr -d '\r' || true)"
+  say "ota.setting:       $(ota_get_raw)"
 }
 
 check_build() {
@@ -502,10 +514,48 @@ launcher_restore_cmd() {
   fi
 }
 
+ota_get_raw() {
+  adb_ shell settings get global "$OTA_KEY" 2>/dev/null | tr -d '\r' | head -1 || true
+}
+
+ota_set() {  # value (1|0), label
+  local value="$1" label="$2" before after out
+  before=$(ota_get_raw)
+  case "$before" in
+    0|1|null|"") ;;
+    *) die "unexpected $OTA_KEY value '$before' — inspect with: adb shell settings get global $OTA_KEY" ;;
+  esac
+  if [ "$before" = "$value" ]; then
+    say "Automatic system updates already ${label} ($OTA_KEY=$value)."
+    return 0
+  fi
+  out=$(adb_ shell settings put global "$OTA_KEY" "$value" 2>&1) || true
+  after=$(ota_get_raw)
+  if [ "$after" != "$value" ] && is_rooted; then
+    out=$(adb_ shell "su -c 'settings put global $OTA_KEY $value'" 2>&1) || true
+    after=$(ota_get_raw)
+  fi
+  [ "$after" = "$value" ] || die "could not set $OTA_KEY=$value (now '${after:-unknown}')${out:+: $out} — a rooted device may be required"
+  say "Automatic system updates ${label} ($OTA_KEY=$after). Manual system updates remain available; app updates are a separate setting."
+}
+
+ota_status_cmd() {
+  local v; v=$(ota_get_raw)
+  case "$v" in
+    1) say "$OTA_KEY=$v (automatic system updates disabled)" ;;
+    0) say "$OTA_KEY=$v (automatic system updates enabled)" ;;
+    ""|null) say "$OTA_KEY=${v:-null} (unset/default — automatic scheduling enabled)" ;;
+    *) say "$OTA_KEY=$v" ;;
+  esac
+}
+
 case "$CMD" in
   status) status_cmd ;;
   unlock) unlock_cmd ;;
-  root)   root_cmd ;;
+  root)
+    root_cmd
+    if [ "$DISABLE_OTA" = "1" ]; then ota_set 1 disabled; fi
+    ;;
   auto)
     status_cmd >/dev/null 2>&1 || true
     was_unlocked=0; was_rooted=0
@@ -513,7 +563,8 @@ case "$CMD" in
     if is_rooted; then was_rooted=1; fi
     unlock_cmd
     root_cmd
-    if [ "$was_unlocked" = "1" ] && [ "$was_rooted" = "1" ] && [ "$FORCE_ROOT" != "1" ]; then
+    if [ "$DISABLE_OTA" = "1" ]; then ota_set 1 disabled; fi
+    if [ "$was_unlocked" = "1" ] && [ "$was_rooted" = "1" ] && [ "$FORCE_ROOT" != "1" ] && [ "$DISABLE_OTA" != "1" ]; then
       say "Device is already unlocked and rooted — no changes needed."
     fi
     ;;
@@ -528,4 +579,7 @@ case "$CMD" in
     check_cancel "before restoring stock launcher"
     launcher_restore_cmd
     ;;
+  ota-disable) ota_set 1 disabled ;;
+  ota-enable) ota_set 0 enabled ;;
+  ota-status) ota_status_cmd ;;
 esac
